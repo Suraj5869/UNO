@@ -15,11 +15,10 @@ test('private room forms are nested under Play with Friends', async ({ page }) =
   await expect(page.getByLabel('Room code')).toBeVisible();
   await expect(page.getByRole('button', { name: /Join room/ })).toBeVisible();
   await page.getByRole('button', { name: /Create private room/ }).click();
-  await expect(page.getByRole('heading', { name: 'Create Room' })).toBeVisible();
-  await expect(page.locator('input[name="create-rules"]')).toHaveCount(2);
-  await page.getByRole('button', { name: /Back to friends/ }).click();
-  await expect(page.getByLabel('Room code')).toBeVisible();
-  await page.getByRole('button', { name: /Back to home/ }).click();
+  await expect(page.locator('.code-inline')).toHaveText(/^[A-Z0-9]{6}$/);
+  await expect(page.locator('.rule-option')).toHaveCount(2);
+  await expect(page.locator('.room-heading')).toContainText('Official Rules');
+  await page.getByRole('button', { name: 'Leave room' }).click();
   await expect(page.getByRole('button', { name: /Ranked/ })).toBeVisible();
 });
 
