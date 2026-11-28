@@ -24,6 +24,14 @@ public sealed class DatabaseSecurityTests
             Assert.False(await db.ExecuteScalarAsync<bool>("select has_table_privilege(@role,@table,'SELECT,INSERT,UPDATE,DELETE')",new {role,table="uno."+table}));
             Assert.True(await db.ExecuteScalarAsync<bool>("select relrowsecurity from pg_class where oid=cast(@table as regclass)",new {table="uno."+table}));
         }
+        Assert.False(await db.ExecuteScalarAsync<bool>("select has_table_privilege('uno_runtime','uno.runtime_checkpoint','DELETE,TRUNCATE')"));
+        await using (var tx = await db.BeginTransactionAsync())
+        {
+            await db.ExecuteAsync("insert into uno.runtime_checkpoint(id,state,generation) values(1,'{}',1) on conflict(id) do update set generation=uno.runtime_checkpoint.generation+1",transaction:tx);
+            var rejected = await Assert.ThrowsAsync<PostgresException>(()=>db.ExecuteAsync("update uno.runtime_checkpoint set generation=generation-1 where id=1",transaction:tx));
+            Assert.Equal("23514",rejected.SqlState);
+            await tx.RollbackAsync();
+        }
         await db.ExecuteAsync("set role uno_runtime");
         try
         {
