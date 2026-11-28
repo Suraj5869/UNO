@@ -52,6 +52,17 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         {
             _ = Key();
             await using var db=await source.OpenConnectionAsync(ct);
+            if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
+            {
+                var safe = await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                    select pg_has_role(current_user,'uno_runtime','USAGE')
+                    and not exists(select 1 from pg_roles r where (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb) and pg_has_role(current_user,r.oid,'MEMBER'))
+                    and not has_schema_privilege(current_user,'uno','CREATE')
+                    and not has_table_privilege(current_user,'uno.runtime_checkpoint','DELETE,TRUNCATE')
+                    and not has_table_privilege(current_user,'uno.cosmetic_items','INSERT,UPDATE,DELETE,TRUNCATE')
+                    """, cancellationToken:ct));
+                if (!safe) throw new InvalidOperationException("Unsafe effective database runtime privileges.");
+            }
             await db.ExecuteAsync(new CommandDefinition("""
                 select match_mode,bot_difficulty from uno.matches limit 0;
                 select abandoned from uno.match_players limit 0;
