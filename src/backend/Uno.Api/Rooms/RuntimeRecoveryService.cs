@@ -10,6 +10,7 @@ namespace Uno.Api.Rooms;
 public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider services,ILogger<RuntimeRecoveryService> logger) : BackgroundService
 {
     private long _lastSuccess;
+    private long _generation;
     public bool Healthy => Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
@@ -21,21 +22,21 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         if(key.Length!=32) throw new InvalidOperationException("Checkpoint key must be 32 bytes.");
         return key;
     }
-    private sealed record Envelope(int Version,string Nonce,string Ciphertext,string Tag);
-    private string Encrypt(string json)
+    private sealed record Envelope(int Version,string Nonce,string Ciphertext,string Tag,long Generation = 0);
+    private string Encrypt(string json, long generation)
     {
         var nonce=RandomNumberGenerator.GetBytes(12);
         var plain=Encoding.UTF8.GetBytes(json);
         var cipher=new byte[plain.Length];
         var tag=new byte[16];
         using var aes=new AesGcm(Key(),16);
-        aes.Encrypt(nonce,plain,cipher,tag,Encoding.UTF8.GetBytes("uno-runtime-v1"));
-        return JsonSerializer.Serialize(new Envelope(1,Convert.ToBase64String(nonce),Convert.ToBase64String(cipher),Convert.ToBase64String(tag)));
+        aes.Encrypt(nonce,plain,cipher,tag,Encoding.UTF8.GetBytes($"uno-runtime-v2:{generation}"));
+        return JsonSerializer.Serialize(new Envelope(2,Convert.ToBase64String(nonce),Convert.ToBase64String(cipher),Convert.ToBase64String(tag),generation));
     }
-    private string Decrypt(string json)
+    private string Decrypt(string json, long generation)
     {
         var envelope=JsonSerializer.Deserialize<Envelope>(json) ?? throw new InvalidOperationException("Invalid checkpoint envelope");
-        if(envelope.Version!=1) throw new InvalidOperationException("Unsupported or unencrypted checkpoint; migrate offline before startup.");
+        if(envelope.Version!=2 || envelope.Generation!=generation) throw new InvalidOperationException("Checkpoint generation mismatch or legacy checkpoint; clear only during planned maintenance.");
         var cipher=Convert.FromBase64String(envelope.Ciphertext);
         var plain=new byte[cipher.Length];
         using var aes=new AesGcm(Key(),16);
@@ -55,21 +56,26 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 select user_id,amount,idempotency_key from uno.xp_transactions limit 0;
                 select room_code from uno.live_room_invitations limit 0;
                 """,cancellationToken:ct));
-            var json=await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("select state::text from uno.runtime_checkpoint where id=1",cancellationToken:ct));
-            if(json is not null) rooms.RestoreRuntime(Decrypt(json));
+            var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
+            if(row is not null) { rooms.RestoreRuntime(Decrypt(row.Json,row.Generation)); _generation=row.Generation; }
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
         await base.StartAsync(ct);
     }
+    private sealed record CheckpointRow(string Json,long Generation);
     private async Task Save(CancellationToken ct)
     {
         if(Source is not {} source) return;
-        var json=Encrypt(rooms.ExportRuntime());
+        var generation=checked(_generation+1);
+        var json=Encrypt(rooms.ExportRuntime(),generation);
         await using var db=await source.OpenConnectionAsync(ct);
-        await db.ExecuteAsync(new CommandDefinition("""
-            insert into uno.runtime_checkpoint(id,state) values(1,cast(@Json as jsonb))
-            on conflict(id) do update set state=excluded.state,updated_at=now()
-            """,new { Json=json },cancellationToken:ct));
+        var affected=await db.ExecuteAsync(new CommandDefinition("""
+            insert into uno.runtime_checkpoint(id,state,generation) values(1,cast(@Json as jsonb),@Generation)
+            on conflict(id) do update set state=excluded.state,generation=excluded.generation,updated_at=now()
+            where uno.runtime_checkpoint.generation=@Previous
+            """,new { Json=json,Generation=generation,Previous=_generation },cancellationToken:ct));
+        if(affected!=1) throw new InvalidOperationException("Checkpoint generation conflict.");
+        _generation=generation;
         Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
     }
     protected override async Task ExecuteAsync(CancellationToken ct)
