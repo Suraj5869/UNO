@@ -69,7 +69,8 @@ public static class UnoApi
         builder.Services.AddSingleton<RoomStore>();
         builder.Services.AddSignalR(options => { options.AddFilter<UnoHubThrottle>(); options.MaximumReceiveMessageSize = 16 * 1024; options.MaximumParallelInvocationsPerClient = 1; options.EnableDetailedErrors = false; });
         builder.Services.AddSingleton<RoomRealtimePublisher>();
-        builder.Services.AddHostedService<RuntimeRecoveryService>();
+        builder.Services.AddSingleton<RuntimeRecoveryService>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<RuntimeRecoveryService>());
         builder.Services.AddHostedService<UnoTurnTimeoutService>();
         builder.Services.AddHostedService<BotTurnService>();
         builder.Services.AddHostedService<Uno.Api.Progression.MatchResultWriter>();
@@ -218,6 +219,8 @@ public static class UnoApi
                 return Results.Json(new { status = "unavailable" }, statusCode: 503);
             }
         });
+        app.MapGet("/api/health/ready", (RuntimeRecoveryService recovery) =>
+            recovery.Healthy ? Results.Ok() : Results.StatusCode(503));
         app.MapControllers();
         app.MapHub<UnoRoomHub>("/hubs/uno-room", options => options.CloseOnAuthenticationExpiration = true);
 
