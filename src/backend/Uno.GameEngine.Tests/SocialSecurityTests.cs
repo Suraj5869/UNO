@@ -22,7 +22,7 @@ public sealed class SocialSecurityTests
         await using var db = await source.OpenConnectionAsync();
         using var services = new ServiceCollection().AddSingleton(source).BuildServiceProvider();
         var rooms = new RoomStore();
-        var ids = Enumerable.Range(0, 54).Select(_ => Guid.NewGuid()).ToArray();
+        var ids = Enumerable.Range(0, 505).Select(_ => Guid.NewGuid()).ToArray();
         var publicIds = new Guid[ids.Length];
         var sid = Guid.NewGuid();
         SocialController Controller(Guid id) => new(services, rooms)
@@ -50,6 +50,18 @@ public sealed class SocialSecurityTests
             Assert.Single(quota.OfType<NoContentResult>());
             Assert.Single(quota.OfType<ConflictObjectResult>());
             Assert.Equal(50L,await db.ExecuteScalarAsync<long>("select count(*) from uno.friendships where requester_id=@id and status='pending'",new {id=ids[0]}));
+            // Independent recipient quota: 49 incoming requests, two competing senders.
+            await db.ExecuteAsync("insert into uno.friendships(requester_id,recipient_id,status) select unnest(@senders),@recipient,'pending'",new {senders=ids.Skip(54).Take(49).ToArray(),recipient=ids[2]});
+            var incoming=await Task.WhenAll(Controller(ids[103]).RequestFriend(new(publicIds[2]),default),Controller(ids[104]).RequestFriend(new(publicIds[2]),default));
+            Assert.Single(incoming.OfType<NoContentResult>());
+            Assert.Single(incoming.OfType<ConflictObjectResult>());
+            Assert.Equal(50L,await db.ExecuteScalarAsync<long>("select count(*) from uno.friendships where recipient_id=@id and status='pending'",new {id=ids[2]}));
+            // Fill 499 accepted relationships and race for the last total slot.
+            await db.ExecuteAsync("insert into uno.friendships(requester_id,recipient_id,status) select @owner,unnest(@targets),'accepted'",new {owner=ids[504],targets=ids.Take(499).ToArray()});
+            var total=await Task.WhenAll(Controller(ids[504]).RequestFriend(new(publicIds[499]),default),Controller(ids[504]).RequestFriend(new(publicIds[500]),default));
+            Assert.Single(total.OfType<NoContentResult>());
+            Assert.Single(total.OfType<ConflictObjectResult>());
+            Assert.Equal(500L,await db.ExecuteScalarAsync<long>("select count(*) from uno.friendships where @id in(requester_id,recipient_id)",new {id=ids[504]}));
             var room=rooms.Create(new("Test",10),ids[0]);
             rooms.BindSession(room.PlayerId,sid);
             var invite=new SocialController.Invite(publicIds[1],room.Room.Code,room.AccessToken);
