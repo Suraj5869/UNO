@@ -1,4 +1,6 @@
 using System.Reflection;
+using Dapper;
+using Npgsql;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -40,5 +42,24 @@ public sealed class FinalSecurityTests
         Assert.True((bool)acquire.Invoke(null, new object[] { seats, "valid-seat" })!);
         Assert.Equal(10000, ips.Count);
         Assert.Single(seats);
+    }
+    [Fact]
+    public async Task CheckpointWriterLeaseExcludesSecondDatabaseSession()
+    {
+        var cs=Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.NotEqual("true",Environment.GetEnvironmentVariable("CI"));
+            return;
+        }
+        await using var first=new NpgsqlConnection(cs);
+        await using var second=new NpgsqlConnection(cs);
+        await first.OpenAsync();
+        await second.OpenAsync();
+        Assert.True(await first.ExecuteScalarAsync<bool>("select pg_try_advisory_lock(120603)"));
+        try { Assert.False(await second.ExecuteScalarAsync<bool>("select pg_try_advisory_lock(120603)")); }
+        finally { await first.ExecuteAsync("select pg_advisory_unlock(120603)"); }
+        Assert.True(await second.ExecuteScalarAsync<bool>("select pg_try_advisory_lock(120603)"));
+        await second.ExecuteAsync("select pg_advisory_unlock(120603)");
     }
 }
