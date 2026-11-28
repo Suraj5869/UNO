@@ -100,4 +100,18 @@ public sealed class RoomSessionSecurityTests
         store.StartGame(b.Room.Code, b.AccessToken);
         Assert.Throws<InvalidOperationException>(() => GameStateResponse.RequireRevision(b.Room, next));
     }
+    [Fact]
+    public void LimiterCredentialLookupRejectsFabricatedExpiredAndCrossRoomTokens()
+    {
+        var clock = new ManualClock();
+        var store = new RoomStore(clock: clock);
+        var a = store.Create(new CreateRoomRequest("Alice"));
+        var b = store.Create(new CreateRoomRequest("Bob"));
+        Assert.True(store.IsKnownCredential(a.Room.Code,a.AccessToken));
+        Assert.False(store.IsKnownCredential(b.Room.Code,a.AccessToken));
+        for(var i=0;i<100;i++)
+            Assert.False(store.IsKnownCredential(a.Room.Code,Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32))));
+        clock.Current = clock.Current.AddHours(24);
+        Assert.False(store.IsKnownCredential(a.Room.Code,a.AccessToken));
+    }
 }
