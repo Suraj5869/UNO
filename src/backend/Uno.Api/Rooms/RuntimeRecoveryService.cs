@@ -40,7 +40,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         var cipher=Convert.FromBase64String(envelope.Ciphertext);
         var plain=new byte[cipher.Length];
         using var aes=new AesGcm(Key(),16);
-        aes.Decrypt(Convert.FromBase64String(envelope.Nonce),cipher,Convert.FromBase64String(envelope.Tag),plain,Encoding.UTF8.GetBytes("uno-runtime-v1"));
+        aes.Decrypt(Convert.FromBase64String(envelope.Nonce),cipher,Convert.FromBase64String(envelope.Tag),plain,Encoding.UTF8.GetBytes($"uno-runtime-v2:{generation}"));
         return Encoding.UTF8.GetString(plain);
     }
     public override async Task StartAsync(CancellationToken ct)
