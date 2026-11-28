@@ -208,17 +208,17 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
     });
     connection.onreconnected(async () => {
       try {
-        await connection.invoke('JoinRoom', access.room.code, access.accessToken);
-        const value = await connection.invoke<Game>('GetGameState', access.room.code, access.accessToken).catch(() => null);
+        const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
+        const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
         if (value && active) { acceptGame(value); }
         if (active) setNotice('Reconnected to the room.');
       } catch (e) { if (active) setError(e instanceof Error ? e.message : 'Could not rejoin room.'); }
     });
     connection.start().then(async () => {
       if (!active) { await connection.stop(); return; }
-      await connection.invoke('JoinRoom', access.room.code, access.accessToken);
+      const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
       if (active) setHub(connection);
-      const value = await connection.invoke<Game>('GetGameState', access.room.code, access.accessToken).catch(() => null);
+      const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
       if (value && active) { acceptGame(value); }
       await refresh();
     }).catch(e => { if (active) setError('Realtime connection failed: ' + (e instanceof Error ? e.message : 'check API URL and HTTPS certificate')); });
@@ -248,8 +248,8 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
       // Reconcile the hand before allowing another index-based action.
       try {
         if (stillInRoom()) {
-          const latest = await hub.invoke<Game>('GetGameState', access.room.code, access.accessToken);
-          if (stillInRoom()) acceptGame(latest);
+          const latest = await hub.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
+          if (latest && stillInRoom()) acceptGame(latest);
         }
       } catch { /* Reconnect and broadcast handlers also reconcile state. */ }
       if (pendingAction.current === ticket) {
