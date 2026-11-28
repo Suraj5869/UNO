@@ -12,7 +12,17 @@ public static class ProductionConfiguration
         static bool SecureOrigin(string value) => Uri.TryCreate(value, UriKind.Absolute, out var uri)
             && uri.Scheme == Uri.UriSchemeHttps && !uri.IsLoopback && uri.UserInfo.Length == 0
             && uri.AbsolutePath == "/" && uri.Query.Length == 0 && uri.Fragment.Length == 0;
-        Required("ConnectionStrings:DefaultConnection");
+        var connection = new Npgsql.NpgsqlConnectionStringBuilder(Required("ConnectionStrings:DefaultConnection"));
+        if (connection.SslMode != Npgsql.SslMode.VerifyFull)
+            throw new InvalidOperationException("Production database TLS must use VerifyFull.");
+        if (string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Split('.')[0] is "postgres" or "service_role" or "supabase_admin")
+            throw new InvalidOperationException("Use a dedicated database runtime login.");
+        var hosts = Required("AllowedHosts").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (hosts.Length == 0 || hosts.Any(h => h.Contains('*') || Uri.CheckHostName(h) != UriHostNameType.Dns))
+            throw new InvalidOperationException("AllowedHosts must list explicit DNS host names.");
+        foreach (var proxy in config.GetSection("Security:TrustedProxies").GetChildren())
+            if (!System.Net.IPAddress.TryParse(proxy.Value, out _))
+                throw new InvalidOperationException("Trusted proxies must be explicit IP addresses.");
         if (System.Text.Encoding.UTF8.GetByteCount(Required("Jwt:SigningKey")) < 32)
             throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
         var checkpoint = Required("Security:CheckpointKey");
