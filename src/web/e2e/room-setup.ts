@@ -10,8 +10,6 @@ export async function openFriends(page: Page, name: string) {
 
 export async function createPrivateRoom(page: Page, name: string, capacity: number, rule: string = '0') {
   await openFriends(page, name);
-  await page.getByRole('button', { name: /Create private room/ }).click({ timeout: 10000 });
-  await page.locator('input[name="create-rules"]').nth(Number(rule)).check({ timeout: 10000 });
   // Production UI always creates ten-seat rooms. Override only the test request
   // to exercise the backend's supported smaller capacities, retaining fixture headers.
   if (capacity !== 10) {
@@ -25,6 +23,11 @@ export async function createPrivateRoom(page: Page, name: string, capacity: numb
   const response = await created;
   expect(response.ok(), `Room creation HTTP ${response.status()}`).toBe(true);
   await expect(page.locator('.code-inline')).toHaveText(/^[A-Z0-9]{6}$/, { timeout: 10000 });
+  await expect(page.getByRole('heading', { name: 'Create Room', exact: true })).toHaveCount(0);
+  if (rule === '1') {
+    await page.locator('.rule-option').filter({ hasText: 'House Rules' }).locator('input').check();
+    await expect(page.locator('.room-heading')).toContainText('House Rules');
+  }
 }
 
 export async function submitRoomJoin(page: Page, name: string, code: string) {
