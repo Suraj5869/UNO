@@ -7,8 +7,9 @@ public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
 {
     private static readonly object LimiterKey = new();
     private static readonly object SharedLock = new();
-    private static readonly Dictionary<string,(double Tokens,long Updated)> Shared = new();
-    private static bool AcquireShared(string key)
+    private static readonly Dictionary<string,(double Tokens,long Updated)> IpBuckets = new();
+    private static readonly Dictionary<string,(double Tokens,long Updated)> SeatBuckets = new();
+    private static bool AcquireShared(Dictionary<string,(double Tokens,long Updated)> Shared, string key)
     {
         lock (SharedLock)
         {
@@ -28,10 +29,10 @@ public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
     public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
     {
         var ip = context.Context.GetHttpContext()?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-        if (!AcquireShared("ip:"+ip)) throw new HubException("Too many requests. Try again shortly.");
+        if (!AcquireShared(IpBuckets, ip)) throw new HubException("Too many requests. Try again shortly.");
         if (context.HubMethodArguments.Count>=2 && context.HubMethodArguments[0] is string code && context.HubMethodArguments[1] is string token && token.Length==64 &&
             rooms.IsKnownCredential(code, token) &&
-            !AcquireShared("seat:"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))))
+            !AcquireShared(SeatBuckets, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))))
             throw new HubException("Too many requests. Try again shortly.");
         if (!context.Context.Items.TryGetValue(LimiterKey, out var value))
         {
