@@ -128,16 +128,28 @@ export default function AuthGate({ children }: { children: (player: Profile | nu
     if (sessionStorage.getItem('uno-guest') === 'true') return;
     if (read()) { setLoading(false); return; }
     let active = true;
-    (async () => {
+    let timer: number | undefined;
+    const restore = async () => {
       try {
-        await restoreSession();
+        const restored = await restoreSession();
         if (!active) return;
+        if (!restored && !read()) publishSession(null);
         setGuest(false);
-      } catch {
-        if (active && !read()) publishSession(null);
-      } finally { if (active) setLoading(false); }
-    })();
-    return () => { active = false; };
+        setLoading(false);
+      } catch (error) {
+        if (!active) return;
+        if (invalidSession(error)) {
+          if (!read()) publishSession(null);
+          setLoading(false);
+        } else {
+          // A restarting or temporarily unavailable API is not a logout.
+          // Preserve room credentials until the server confirms session validity.
+          timer = window.setTimeout(restore, 2000);
+        }
+      }
+    };
+    void restore();
+    return () => { active = false; window.clearTimeout(timer); };
   }, []);
   useEffect(() => {
     if (!session || loading) return;
