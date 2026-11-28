@@ -459,6 +459,13 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
         }
     }
 
+    public bool IsKnownCredential(string code, string token)
+    {
+        lock (_sync)
+            return _tokensByRoomCode.TryGetValue(code.Trim(), out var tokens)
+                && tokens.TryGetValue(token, out var seat) && CredentialActive(seat);
+    }
+
     public Guid AuthorizeParticipant(string code, string accessToken)
     {
         if (string.IsNullOrWhiteSpace(accessToken))
