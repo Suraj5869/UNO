@@ -42,7 +42,7 @@ public sealed class SocialController(IServiceProvider services, RoomStore rooms)
             coalesce(f.status='accepted' and s.seen_at>now()-interval '45 seconds',false) as "online"
             from uno.friendships f join uno.player_profiles p on p.user_id=case when f.requester_id=@Id then f.recipient_id else f.requester_id end
             left join uno.social_presence s on s.user_id=p.user_id
-            where @Id in(f.requester_id,f.recipient_id) and f.status in ('pending','accepted') order by p.username
+            where @Id in(f.requester_id,f.recipient_id) and f.status in ('pending','accepted') order by p.username limit 500
             """,new {Id},cancellationToken:ct));
         var invitations=await db.QueryAsync(new CommandDefinition("select "+PublicFields+"""
             ,i.id as "invitationId",i.room_code as "roomCode" from uno.live_room_invitations i
@@ -56,14 +56,22 @@ public sealed class SocialController(IServiceProvider services, RoomStore rooms)
     {
         if(Source is not {} source)return StatusCode(503);
         await using var db=await source.OpenConnectionAsync(ct);
+        await using var tx=await db.BeginTransactionAsync(ct);
+        // Serialize relationship creation so concurrent requests cannot exceed quotas.
+        await db.ExecuteAsync(new CommandDefinition("select pg_advisory_xact_lock(120602)",transaction:tx,cancellationToken:ct));
         var n=await db.ExecuteAsync(new CommandDefinition("""
             insert into uno.friendships(requester_id,recipient_id,status)
             select @Id,p.user_id,'pending' from uno.player_profiles p
             where p.public_player_id=@PlayerId and p.user_id<>@Id
+            and (select count(*) from uno.friendships where @Id in(requester_id,recipient_id))<500
+            and (select count(*) from uno.friendships where p.user_id in(requester_id,recipient_id))<500
+            and (select count(*) from uno.friendships where requester_id=@Id and status='pending')<50
+            and (select count(*) from uno.friendships where recipient_id=p.user_id and status='pending')<50
             and not exists(select 1 from uno.friendships f where least(f.requester_id,f.recipient_id)=least(@Id,p.user_id) and greatest(f.requester_id,f.recipient_id)=greatest(@Id,p.user_id))
             on conflict do nothing
-            """,new {Id,target.PlayerId},cancellationToken:ct));
-        return n==1?NoContent():Conflict(new {message="Request already exists or player unavailable."});
+            """,new {Id,target.PlayerId},tx,cancellationToken:ct));
+        await tx.CommitAsync(ct);
+        return n==1?NoContent():Conflict(new {message="Request already exists, relationship limit reached or player unavailable."});
     }
     [HttpPost("accept")]
     public async Task<IActionResult> Accept(Target target,CancellationToken ct)
@@ -104,8 +112,8 @@ public sealed class SocialController(IServiceProvider services, RoomStore rooms)
             insert into uno.live_room_invitations(sender_id,recipient_id,room_code)
             select @Id,p.user_id,@RoomCode from uno.player_profiles p join uno.friendships f
             on least(f.requester_id,f.recipient_id)=least(@Id,p.user_id) and greatest(f.requester_id,f.recipient_id)=greatest(@Id,p.user_id)
-            where p.public_player_id=@PlayerId and f.status='accepted' and not exists(
-              select 1 from uno.live_room_invitations i where i.sender_id=@Id and i.recipient_id=p.user_id and i.room_code=@RoomCode and i.expires_at>now())
+            where p.public_player_id=@PlayerId and f.status='accepted' on conflict(sender_id,recipient_id,room_code) do update set created_at=now(),expires_at=now()+interval '5 minutes'
+            where uno.live_room_invitations.expires_at<=now()
             """,new {Id,request.PlayerId,request.RoomCode},cancellationToken:ct));
         return n==1?NoContent():Conflict(new {message="Friend unavailable or invitation already sent."});
     }
