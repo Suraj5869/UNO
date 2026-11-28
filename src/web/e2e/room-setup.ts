@@ -25,7 +25,9 @@ export async function createPrivateRoom(page: Page, name: string, capacity: numb
   await expect(page.locator('.code-inline')).toHaveText(/^[A-Z0-9]{6}$/, { timeout: 10000 });
   await expect(page.getByRole('heading', { name: 'Create Room', exact: true })).toHaveCount(0);
   if (rule === '1') {
-    await page.locator('.rule-option').filter({ hasText: 'House Rules' }).locator('input').check();
+    const changed = page.waitForResponse(response => response.url().endsWith('/rules') && response.request().method() === 'PUT');
+    await page.locator('.rule-option').filter({ hasText: 'House Rules' }).click();
+    expect((await changed).ok()).toBe(true);
     await expect(page.locator('.room-heading')).toContainText('House Rules');
   }
 }
