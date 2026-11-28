@@ -75,7 +75,7 @@ public sealed class ProgressionController(IServiceProvider services) : Controlle
     public async Task<IActionResult> History([FromQuery] int offset = 0, [FromQuery] int limit = 20, [FromQuery] string mode = "all", CancellationToken ct = default)
     {
         if (!Guid.TryParse(User.FindFirstValue("sub"), out var id)) return Unauthorized();
-        if (mode is not ("all" or "bots" or "rooms" or "ranked" or "legacy") || offset < 0 || limit is < 1 or > 100) return BadRequest();
+        if (mode is not ("all" or "bots" or "rooms" or "ranked" or "legacy") || offset is < 0 or > 10000 || limit is < 1 or > 100) return BadRequest();
         if (services.GetService<NpgsqlDataSource>() is not {} source) return StatusCode(503);
         await using var db = await source.OpenConnectionAsync(ct);
         return Ok(await db.QueryAsync<HistoryRow>(new CommandDefinition("""
