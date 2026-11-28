@@ -55,7 +55,21 @@ jobs:
       - name: Build web client
         run: npm run build
       - name: Verify generated CSP
-        run: grep -q 'Content-Security-Policy' dist/index.html && grep -q "object-src 'none'" dist/index.html
+        run: |
+          python - <<'PY'
+          from html.parser import HTMLParser
+          class Policy(HTMLParser):
+              policies = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('http-equiv', '').lower() == 'content-security-policy':
+                      self.policies.append(a.get('content', ''))
+          p = Policy()
+          p.feed(open('dist/index.html').read())
+          assert len(p.policies) == 1, p.policies
+          for directive in ("object-src 'none'", "script-src 'self'", "base-uri 'none'"):
+              assert directive in p.policies[0], p.policies
+          PY
 
   e2e:
     runs-on: ubuntu-latest
