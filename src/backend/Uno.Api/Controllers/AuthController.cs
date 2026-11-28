@@ -221,12 +221,12 @@ public sealed class AuthController(IServiceProvider services, PasswordHasher<Acc
     [HttpPost("refresh")]
     public async Task<IActionResult> Refresh(RefreshRequest request, CancellationToken ct)
     {
-        if (Source is not {} source || Jwt is not {} jwt) return StatusCode(503);
-        await using var connection = await source.OpenConnectionAsync(ct);
-        await using var tx = await connection.BeginTransactionAsync(ct);
         var token = Request.Headers["X-Uno-Browser"] == "1" ? Request.Cookies["__Host-uno-refresh"] : request.RefreshToken;
         if (token is null && Request.Headers["X-Uno-Browser"] == "1" && Request.Headers["X-Uno-Session-Probe"] == "1") return NoContent();
         if (token is null || token.Length != 64) return Unauthorized();
+        if (Source is not {} source || Jwt is not {} jwt) return StatusCode(503);
+        await using var connection = await source.OpenConnectionAsync(ct);
+        await using var tx = await connection.BeginTransactionAsync(ct);
         var hash = JwtSettings.Hash(token);
         var session = await connection.QuerySingleOrDefaultAsync<SessionRow>(new CommandDefinition("""
             select s.id,s.user_id as UserId from uno.auth_sessions s
