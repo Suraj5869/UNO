@@ -36,11 +36,14 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private string Decrypt(string json, long generation)
     {
         var envelope=JsonSerializer.Deserialize<Envelope>(json) ?? throw new InvalidOperationException("Invalid checkpoint envelope");
-        if(envelope.Version!=2 || envelope.Generation!=generation) throw new InvalidOperationException("Checkpoint generation mismatch or legacy checkpoint; clear only during planned maintenance.");
+        if (!((envelope.Version==1 && generation==0 && envelope.Generation==0) ||
+              (envelope.Version==2 && generation>0 && envelope.Generation==generation)))
+            throw new InvalidOperationException("Checkpoint generation mismatch.");
+        var associatedData = envelope.Version==1 ? "uno-runtime-v1" : $"uno-runtime-v2:{generation}";
         var cipher=Convert.FromBase64String(envelope.Ciphertext);
         var plain=new byte[cipher.Length];
         using var aes=new AesGcm(Key(),16);
-        aes.Decrypt(Convert.FromBase64String(envelope.Nonce),cipher,Convert.FromBase64String(envelope.Tag),plain,Encoding.UTF8.GetBytes($"uno-runtime-v2:{generation}"));
+        aes.Decrypt(Convert.FromBase64String(envelope.Nonce),cipher,Convert.FromBase64String(envelope.Tag),plain,Encoding.UTF8.GetBytes(associatedData));
         return Encoding.UTF8.GetString(plain);
     }
     public override async Task StartAsync(CancellationToken ct)
