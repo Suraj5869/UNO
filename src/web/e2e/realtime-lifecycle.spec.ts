@@ -105,3 +105,25 @@ test('a House Rules Draw Two penalty is automatically drawn and skipped when its
     await Promise.allSettled(players.slice(1).map(player => player.context.close()));
   }
 });
+
+ test('lobby joins and reloads without requesting an unstarted game', async ({ browser, page }) => {
+  const failures: string[] = [];
+  const watch = (p: Page) => p.on('console', message => {
+    if (/Failed to invoke.*GetGameState|room has not started a game/i.test(message.text())) failures.push(message.text());
+  });
+  watch(page);
+  await createPrivateRoom(page, 'Host', 2, '0');
+  const code = (await page.locator('.code-inline').textContent())!.trim();
+  const friend = await createPlayer(browser, 'Friend');
+  watch(friend.page);
+  try {
+    await submitRoomJoin(friend.page, friend.name, code);
+    await expect(friend.page.getByRole('heading', { name: /Room/ })).toBeVisible();
+    await friend.page.reload();
+    await expect(friend.page.getByRole('heading', { name: /Room/ })).toBeVisible();
+    await page.getByRole('button', { name: /Start game/ }).click();
+    await expect(page.locator('.table-felt')).toBeVisible();
+    await expect(friend.page.locator('.table-felt')).toBeVisible();
+    expect(failures).toEqual([]);
+  } finally { await friend.context.close(); }
+});
