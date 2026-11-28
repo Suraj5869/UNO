@@ -25,6 +25,10 @@ public sealed class DatabaseSecurityTests
             Assert.True(await db.ExecuteScalarAsync<bool>("select relrowsecurity from pg_class where oid=cast(@table as regclass)",new {table="uno."+table}));
         }
         Assert.False(await db.ExecuteScalarAsync<bool>("select has_table_privilege('uno_runtime','uno.runtime_checkpoint','DELETE,TRUNCATE')"));
+        Assert.True(await db.ExecuteScalarAsync<bool>("select indisunique and indisvalid from pg_index where indexrelid='uno.live_invite_unique'::regclass"));
+        Assert.True(await db.ExecuteScalarAsync<bool>("select to_regclass('uno.live_invite_expiry_idx') is not null"));
+        foreach (var privilege in new[] { "SELECT", "INSERT", "UPDATE" })
+            Assert.True(await db.ExecuteScalarAsync<bool>("select has_table_privilege('uno_runtime','uno.runtime_checkpoint',@privilege)",new {privilege}));
         await using (var tx = await db.BeginTransactionAsync())
         {
             await db.ExecuteAsync("insert into uno.runtime_checkpoint(id,state,generation) values(1,'{}',1) on conflict(id) do update set generation=uno.runtime_checkpoint.generation+1",transaction:tx);
