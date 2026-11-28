@@ -116,12 +116,15 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 {
                     _nextSocialCleanup = Environment.TickCount64 + 60000;
                     await using var db = await source.OpenConnectionAsync(ct);
-                    await db.ExecuteAsync(new CommandDefinition("delete from uno.live_room_invitations where id in (select id from uno.live_room_invitations where expires_at<=now() order by expires_at limit 1000)", cancellationToken:ct));
+                    await CleanupExpiredInvitations(db, ct);
                 }
             }
             catch(Exception ex) when(ex is not OperationCanceledException) { logger.LogError(ex,"Runtime checkpoint failed"); }
         }
     }
+    public static Task<int> CleanupExpiredInvitations(NpgsqlConnection db, CancellationToken ct) =>
+        db.ExecuteAsync(new CommandDefinition("delete from uno.live_room_invitations where id in (select id from uno.live_room_invitations where expires_at<=now() order by expires_at limit 1000)", cancellationToken:ct));
+
     public override async Task StopAsync(CancellationToken ct)
     {
         try { await base.StopAsync(ct); await Save(ct); }
