@@ -12,6 +12,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private long _lastSuccess;
     private long _generation;
     private long _nextSocialCleanup;
+    private NpgsqlConnection? _writerLease;
     public bool Healthy => Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
@@ -71,6 +72,16 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 select user_id,amount,idempotency_key from uno.xp_transactions limit 0;
                 select room_code from uno.live_room_invitations limit 0;
                 """,cancellationToken:ct));
+            if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
+            {
+                _writerLease = await source.OpenConnectionAsync(ct);
+                if (!await _writerLease.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120603)", cancellationToken:ct)))
+                {
+                    await _writerLease.DisposeAsync();
+                    _writerLease = null;
+                    throw new InvalidOperationException("Another runtime checkpoint writer is active.");
+                }
+            }
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
             if(row is not null) { rooms.RestoreRuntime(Decrypt(row.Json,row.Generation)); _generation=row.Generation; }
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
@@ -83,7 +94,8 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         if(Source is not {} source) return;
         var generation=checked(_generation+1);
         var json=Encrypt(rooms.ExportRuntime(),generation);
-        await using var db=await source.OpenConnectionAsync(ct);
+        await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
+        var db = _writerLease ?? owned!;
         var affected=await db.ExecuteAsync(new CommandDefinition("""
             insert into uno.runtime_checkpoint(id,state,generation) values(1,cast(@Json as jsonb),@Generation)
             on conflict(id) do update set state=excluded.state,generation=excluded.generation,updated_at=now()
@@ -112,7 +124,14 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     }
     public override async Task StopAsync(CancellationToken ct)
     {
-        await base.StopAsync(ct);
-        await Save(ct);
+        try { await base.StopAsync(ct); await Save(ct); }
+        finally
+        {
+            if (_writerLease is {} lease)
+            {
+                try { await lease.ExecuteAsync("select pg_advisory_unlock(120603)"); }
+                finally { await lease.DisposeAsync(); _writerLease = null; }
+            }
+        }
     }
 }
