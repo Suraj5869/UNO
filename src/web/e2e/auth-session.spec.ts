@@ -66,3 +66,20 @@ test('anonymous session probe returns to sign in without a session', async ({ pa
   const icon = await page.request.get('/favicon.svg');
   expect(icon.ok()).toBeTruthy();
 });
+
+test('temporary refresh failure retries without discarding room credentials', async ({ page }) => {
+  let probes = 0;
+  await page.addInitScript(() => sessionStorage.setItem('uno-room-access', 'saved-room'));
+  await page.route('**/api/auth/refresh', async route => {
+    probes++;
+    if (probes === 1) return route.fulfill({ status: 503 });
+    expect(await page.evaluate(() => sessionStorage.getItem('uno-room-access'))).toBe('saved-room');
+    return route.fulfill({ json: session });
+  });
+  await page.route('**/api/auth/me', route => route.fulfill({ json: player }));
+  await page.route('**/api/social', route => route.fulfill({ json: { friends: [], invitations: [] } }));
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Sign In', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Player profile' })).toBeVisible();
+  expect(probes).toBe(2);
+});
