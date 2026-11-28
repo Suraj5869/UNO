@@ -11,6 +11,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 {
     private long _lastSuccess;
     private long _generation;
+    private long _nextSocialCleanup;
     public bool Healthy => Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
@@ -97,7 +98,15 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
         while(await timer.WaitForNextTickAsync(ct))
         {
-            try { rooms.CleanupEmptyRooms(); await Save(ct); }
+            try {
+                rooms.CleanupEmptyRooms(); await Save(ct);
+                if (Source is {} source && Environment.TickCount64 >= _nextSocialCleanup)
+                {
+                    _nextSocialCleanup = Environment.TickCount64 + 60000;
+                    await using var db = await source.OpenConnectionAsync(ct);
+                    await db.ExecuteAsync(new CommandDefinition("delete from uno.live_room_invitations where id in (select id from uno.live_room_invitations where expires_at<=now() order by expires_at limit 1000)", cancellationToken:ct));
+                }
+            }
             catch(Exception ex) when(ex is not OperationCanceledException) { logger.LogError(ex,"Runtime checkpoint failed"); }
         }
     }
