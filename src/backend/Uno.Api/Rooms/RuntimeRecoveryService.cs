@@ -9,6 +9,9 @@ namespace Uno.Api.Rooms;
 // Single API instance only. Checkpoints are private server data.
 public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider services,ILogger<RuntimeRecoveryService> logger) : BackgroundService
 {
+    private long _lastSuccess;
+    public bool Healthy => Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
+        Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
     private byte[] Key()
     {
@@ -54,6 +57,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 """,cancellationToken:ct));
             var json=await db.QuerySingleOrDefaultAsync<string>(new CommandDefinition("select state::text from uno.runtime_checkpoint where id=1",cancellationToken:ct));
             if(json is not null) rooms.RestoreRuntime(Decrypt(json));
+            Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
         await base.StartAsync(ct);
     }
@@ -66,6 +70,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             insert into uno.runtime_checkpoint(id,state) values(1,cast(@Json as jsonb))
             on conflict(id) do update set state=excluded.state,updated_at=now()
             """,new { Json=json },cancellationToken:ct));
+        Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
     }
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
