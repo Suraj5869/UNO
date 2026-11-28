@@ -3,7 +3,7 @@ using System.Threading.RateLimiting;
 
 namespace Uno.Api.Hubs;
 
-public sealed class UnoHubThrottle : IHubFilter
+public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
 {
     private static readonly object LimiterKey = new();
     private static readonly object SharedLock = new();
@@ -29,7 +29,8 @@ public sealed class UnoHubThrottle : IHubFilter
     {
         var ip = context.Context.GetHttpContext()?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         if (!AcquireShared("ip:"+ip)) throw new HubException("Too many requests. Try again shortly.");
-        if (context.HubMethodArguments.Count>=2 && context.HubMethodArguments[1] is string token && token.Length<=128 &&
+        if (context.HubMethodArguments.Count>=2 && context.HubMethodArguments[0] is string code && context.HubMethodArguments[1] is string token && token.Length==64 &&
+            rooms.IsKnownCredential(code, token) &&
             !AcquireShared("seat:"+Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)))))
             throw new HubException("Too many requests. Try again shortly.");
         if (!context.Context.Items.TryGetValue(LimiterKey, out var value))
