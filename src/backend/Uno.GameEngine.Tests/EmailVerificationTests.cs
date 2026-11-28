@@ -85,6 +85,13 @@ public sealed class EmailVerificationTests
         Assert.IsType<OkObjectResult>(await controller.VerifyEmail(new(current),default));
         Assert.IsType<BadRequestObjectResult>(await controller.VerifyEmail(new(current),default));
         Assert.True(await db.ExecuteScalarAsync<bool>("select email_verified_at is not null from uno.users where email=@email",new {email}));
+        // An attacker on another source cannot lock out the legitimate account.
+        controller.HttpContext.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.10");
+        for (var i=0;i<5;i++)
+            Assert.IsType<UnauthorizedObjectResult>(await controller.Login(new(username,"wrong-password"),default));
+        Assert.Equal(429,Assert.IsAssignableFrom<ObjectResult>(await controller.Login(new(username,"wrong-password"),default)).StatusCode);
+        controller.HttpContext.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.11");
+        Assert.IsType<OkObjectResult>(await controller.Login(new(username,password),default));
         await controller.ResendVerification(new(email),default);
         await controller.ResendVerification(new("missing@example.test"),default);
         Assert.Equal(3,provider.Calls);
