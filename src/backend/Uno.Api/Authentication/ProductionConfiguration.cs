@@ -15,13 +15,13 @@ public static class ProductionConfiguration
         var connection = new Npgsql.NpgsqlConnectionStringBuilder(Required("ConnectionStrings:DefaultConnection"));
         if (connection.SslMode != Npgsql.SslMode.VerifyFull)
             throw new InvalidOperationException("Production database TLS must use VerifyFull.");
-        if (string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Split('.')[0] is "postgres" or "service_role" or "supabase_admin")
+        if (string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Split('.')[0].ToLowerInvariant() is "postgres" or "service_role" or "supabase_admin")
             throw new InvalidOperationException("Use a dedicated database runtime login.");
         var hosts = Required("AllowedHosts").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (hosts.Length == 0 || hosts.Any(h => h.Contains('*') || Uri.CheckHostName(h) != UriHostNameType.Dns))
             throw new InvalidOperationException("AllowedHosts must list explicit DNS host names.");
         foreach (var proxy in config.GetSection("Security:TrustedProxies").GetChildren())
-            if (!System.Net.IPAddress.TryParse(proxy.Value, out _))
+            if (!System.Net.IPAddress.TryParse(proxy.Value, out var ip) || ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any) || ip.IsIPv6Multicast)
                 throw new InvalidOperationException("Trusted proxies must be explicit IP addresses.");
         if (System.Text.Encoding.UTF8.GetByteCount(Required("Jwt:SigningKey")) < 32)
             throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
