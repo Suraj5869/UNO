@@ -19,12 +19,12 @@ test('guest navigation and private room settings remain usable across screen siz
     await expect(page.getByRole('button', { name: /Ranked/ })).toBeVisible();
     await page.getByRole('button', { name: /Play with Friends/ }).click();
     await expect(page.getByLabel('Room code')).toBeVisible();
-    await page.getByRole('button', { name: /Create private room/ }).click();
-    await expect(page.locator('input[name="create-rules"]')).toHaveCount(2);
     await expect(page.getByRole('button', { name: /Create private room/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
-    await page.getByRole('button', { name: /Back to friends/ }).click();
-    await page.getByRole('button', { name: /Back to home/ }).click();
+    await page.getByRole('button', { name: /Create private room/ }).click();
+    await expect(page.locator('.rule-option')).toHaveCount(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
+    await page.getByRole('button', { name: 'Leave room' }).click();
   }
 });
 
