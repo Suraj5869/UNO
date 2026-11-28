@@ -71,14 +71,14 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
         await publisher.PublishGameStateAsync(code);
     }
 
-    public Task<GameStateResponse> GetGameState(string code, string accessToken)
+    public Task<GameStateResponse?> GetGameState(string code, string accessToken)
     {
         RequireConnection(code, accessToken);
         return Task.FromResult(roomStore.ExecuteLocked(code, room =>
         {
             RequireSession(code, accessToken);
         var playerId = roomStore.AuthorizeParticipant(code, accessToken);
-            return GameStateResponse.From(room, playerId);
+            return room.Game is null ? null : GameStateResponse.From(room, playerId);
         }));
     }
 
