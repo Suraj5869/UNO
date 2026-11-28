@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.HttpOverrides;
 using Uno.Api.Controllers;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -24,6 +25,17 @@ public static class UnoApi
         builder.Services.AddHttpClient("verification", client => client.Timeout = TimeSpan.FromSeconds(15));
         if (builder.Environment.IsProduction())
             Uno.Api.Authentication.ProductionConfiguration.Validate(builder.Configuration);
+        builder.Services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 1;
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Clear();
+            foreach (var entry in builder.Configuration.GetSection("Security:TrustedProxies").GetChildren())
+                if (System.Net.IPAddress.TryParse(entry.Value, out var ip)) options.KnownProxies.Add(ip);
+            // Empty trust lists mean trust everyone in the middleware; disable forwarding instead.
+            if (options.KnownProxies.Count == 0) options.ForwardedHeaders = ForwardedHeaders.None;
+        });
         builder.Services.AddOpenApi();
         builder.Services.AddSwaggerGen();
 
@@ -143,6 +155,7 @@ public static class UnoApi
         configureServices?.Invoke(builder.Services);
         var app = builder.Build();
 
+        app.UseForwardedHeaders();
         // Configure the HTTP request pipeline.
         if (app.Environment.IsDevelopment())
         {
@@ -161,6 +174,8 @@ public static class UnoApi
             context.Response.Headers["X-Content-Type-Options"] = "nosniff";
             context.Response.Headers["X-Frame-Options"] = "DENY";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
+            context.Response.Headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()";
+            if (!app.Environment.IsDevelopment()) context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
             context.Response.Headers["Cache-Control"] = "no-store";
             if (context.Request.Headers["X-Uno-Browser"] == "1" &&
                 !HttpMethods.IsGet(context.Request.Method) &&
