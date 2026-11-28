@@ -95,7 +95,8 @@ public sealed class EmailVerificationTests
     {
         var values = new Dictionary<string,string?>
         {
-            ["ConnectionStrings:DefaultConnection"]="Host=localhost",
+            ["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=uno_api;SSL Mode=VerifyFull",
+            ["AllowedHosts"]="api.example.test",
             ["Jwt:SigningKey"]=new string('x',32),
             ["Security:CheckpointKey"]=Convert.ToBase64String(new byte[32]),
             ["Email:BrevoApiKey"]="test",
@@ -112,6 +113,17 @@ public sealed class EmailVerificationTests
             Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
             values[key]=original;
         }
+        values["AllowedHosts"]="*";
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["AllowedHosts"]="api.example.test";
+        values["Security:TrustedProxies:0"]="0.0.0.0/0";
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values.Remove("Security:TrustedProxies:0");
+        values["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=postgres;SSL Mode=VerifyFull";
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=uno_api;SSL Mode=Require";
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=uno_api;SSL Mode=VerifyFull";
         values["Email:FrontendUrl"]="http://localhost:5173";
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
     }
