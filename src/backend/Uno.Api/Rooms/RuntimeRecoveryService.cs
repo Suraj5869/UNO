@@ -100,7 +100,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                     _anchorDigest=CheckpointAnchor.Digest(row.Json);
                 }
                 else if (services.GetRequiredService<IHostEnvironment>().IsProduction())
-                    throw new InvalidOperationException("Independent checkpoint anchor is required in production.");
+                    logger.LogWarning("Independent checkpoint anchor is disabled; privileged database rollback detection is unavailable.");
                 rooms.RestoreRuntime(plaintext); _generation=row.Generation; _checkpointEstablished=true;
             }
             else if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
