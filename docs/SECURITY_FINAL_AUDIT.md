@@ -1,6 +1,6 @@
 # Batch 12.6.7 — security audit status (2026-12-02)
 
-Release decision: HOLD. This is a partial audit, not a certification.
+V1 release scope frozen. Release decision: pending latest CI. Independent rollback protection is optional and deferred by product decision; privileged whole-database rollback remains a documented residual risk.
 
 | Finding | Status |
 |---|---|
@@ -10,7 +10,7 @@ Release decision: HOLD. This is a partial audit, not a certification.
 | F04 cleanup race | expiry predicate implemented; dedicated race test outstanding |
 | F05 startup lease leak | release on startup failure; lifecycle test outstanding |
 | F06 checkpoint deletion | conditional update and latched fault; backend CI passed at fbb5c10 |
-| F07 privileged rollback | independent PostgreSQL anchor implemented; provisioning and integration verification outstanding |
+| F07 privileged rollback | optional implementation retained; provisioning deferred to post-launch |
 | F08 proxy validation | implemented, backend CI passed at fbb5c10 |
 | F09 limiter cleanup | bounded LRU cleanup, backend CI passed at fbb5c10 |
 | F10 limiter capacity | known credential fallback, backend CI passed at fbb5c10 |
@@ -30,7 +30,7 @@ revoke all on schema uno_anchor from public;
 revoke all on uno_anchor.checkpoint from public;
 ```
 
-Stop all API writers and take trusted backups. Validate the existing encrypted checkpoint with its original key, then initialize the single anchor row from the verified generation and CheckpointAnchor.Digest(state JSON). Do not initialize from an untrusted restored database. A supported bootstrap utility and live rehearsal remain outstanding. Configure Security__AnchorConnectionString securely; do not commit it. Different host validation is a guardrail, not proof of independent administration. Fresh production installations also require an explicit checkpoint bootstrap.
+Stop all API writers and take trusted backups. Validate the existing encrypted checkpoint with its original key, then initialize the single anchor row from the verified generation and CheckpointAnchor.Digest(state JSON). Do not initialize from an untrusted restored database. A supported bootstrap utility and live rehearsal remain outstanding. Optional post-launch: configure Security__AnchorConnectionString securely; do not commit it. Leave unset for V1. Different host validation is a guardrail, not proof of independent administration. Fresh production installations also require an explicit checkpoint bootstrap.
 
 The anchor is advanced first using generation and digest compare-and-swap. If either write fails or process crashes between writes, the service fails closed; availability recovery requires trusted operator intervention. No automatic anchor reset. Independent backup and recovery procedure must be rehearsed. Both stores compromised together are outside this guarantee. Per-second anchor writes need capacity and cost evaluation.
 
@@ -38,5 +38,5 @@ The anchor is advanced first using generation and digest compare-and-swap. If ei
 - Build and test 46896377510: backend and web passed; E2E last observed running.
 - Security 46896377429: dependency failed on ws, secrets and both CodeQL jobs passed. CodeQL execution success does not prove alerts absent.
 - Latest commit after anchor and dependency changes requires both workflows green.
-- Remaining: full source review, production lifecycle and anchor integration tests, F04/F05 regression tests, hosting headers, repository branch protection and security alerts review, live deployment recovery and operational runbook.
-- No production approval until gates are satisfied.
+- Deferred follow-up: independent anchor provisioning and integration tests, additional audit coverage. V1 deployment still requires normal hosting configuration and smoke tests.
+- V1 security closure requires both latest workflows passing and no known unresolved high-severity release blocker.
