@@ -1,5 +1,9 @@
 # UNO project status
 
+## 2026-12-02 — Batch 12.6 closed
+
+V1 security acceptance passed on `08306c5`: all seven jobs in build 46899114942 and security 46899115008 succeeded. Independent rollback anchor is optional and deferred. Next: Render/Vercel deployment and smoke tests, then Batch 13. Older status sections below are historical.
+
 Reviewed 2026-11-18 on local `main` at `c9f1cb6`. The branch was three commits ahead of its local `origin/main` reference. Existing modified Playwright artifacts were preserved.
 
 ## Multiplayer departures
