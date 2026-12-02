@@ -68,15 +68,21 @@ public sealed class SocialSecurityTests
             var invitations=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Controller(ids[0]).InviteFriend(invite,default)));
             Assert.Single(invitations.OfType<NoContentResult>());
             Assert.Equal(7,invitations.OfType<ConflictObjectResult>().Count());
+            var oldInvitationId=await db.ExecuteScalarAsync<Guid>("select id from uno.live_room_invitations where sender_id=@id",new {id=ids[0]});
+            Assert.IsType<ConflictObjectResult>(await Controller(ids[0]).InviteFriend(invite with { RoomCode=" "+invite.RoomCode.ToLowerInvariant()+" " },default));
             await db.ExecuteAsync("update uno.live_room_invitations set expires_at=now()-interval '1 second' where sender_id=@id",new {id=ids[0]});
             var renewed=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Controller(ids[0]).InviteFriend(invite,default)));
             Assert.Single(renewed.OfType<NoContentResult>());
             Assert.Equal(7,renewed.OfType<ConflictObjectResult>().Count());
             var invitationId=await db.ExecuteScalarAsync<Guid>("select id from uno.live_room_invitations where sender_id=@id",new {id=ids[0]});
+            Assert.NotEqual(oldInvitationId,invitationId);
+            Assert.IsType<NotFoundResult>(await Controller(ids[1]).Respond(new(oldInvitationId,true),default));
             Assert.IsType<NotFoundResult>(await Controller(ids[2]).Respond(new(invitationId,true),default));
             var responses=await Task.WhenAll(Enumerable.Range(0,8).Select(_=>Controller(ids[1]).Respond(new(invitationId,true),default)));
             Assert.Single(responses.OfType<OkObjectResult>());
             Assert.Equal(7,responses.OfType<NotFoundResult>().Count());
+            await Task.WhenAll(Controller(ids[0]).InviteFriend(invite,default),Controller(ids[1]).Remove(new(publicIds[0]),default));
+            Assert.Equal(0L,await db.ExecuteScalarAsync<long>("select count(*) from uno.live_room_invitations where sender_id=@id",new {id=ids[0]}));
         }
         finally { await db.ExecuteAsync("delete from uno.users where id=any(@ids)",new {ids}); }
     }
