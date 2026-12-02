@@ -13,6 +13,8 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private long _generation;
     private bool _checkpointEstablished;
     private bool _checkpointFault;
+    private CheckpointAnchor? _anchor;
+    private string? _anchorDigest;
     private long _nextSocialCleanup;
     private NpgsqlConnection? _writerLease;
     public bool Healthy => !Volatile.Read(ref _checkpointFault) && Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
@@ -87,7 +89,20 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 }
             }
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
-            if(row is not null) { rooms.RestoreRuntime(Decrypt(row.Json,row.Generation)); _generation=row.Generation; _checkpointEstablished=true; }
+            if(row is not null)
+            {
+                var plaintext=Decrypt(row.Json,row.Generation);
+                var anchorConnection=services.GetRequiredService<IConfiguration>()["Security:AnchorConnectionString"];
+                if (!string.IsNullOrWhiteSpace(anchorConnection))
+                {
+                    _anchor=new CheckpointAnchor(anchorConnection);
+                    await _anchor.VerifyAsync(row.Generation,row.Json,ct);
+                    _anchorDigest=CheckpointAnchor.Digest(row.Json);
+                }
+                else if (services.GetRequiredService<IHostEnvironment>().IsProduction())
+                    throw new InvalidOperationException("Independent checkpoint anchor is required in production.");
+                rooms.RestoreRuntime(plaintext); _generation=row.Generation; _checkpointEstablished=true;
+            }
             else if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
                 throw new InvalidOperationException("Production checkpoint missing; restore a trusted backup before startup.");
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
@@ -109,7 +124,19 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         var json=Encrypt(rooms.ExportRuntime(),generation);
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
         var db = _writerLease ?? owned!;
-        var affected=await WriteCheckpoint(db,json,generation,_generation,_checkpointEstablished,ct);
+        int affected;
+        try
+        {
+            // Advance the independent authority first. Any interrupted dual write fails closed.
+            if (_anchor is not null) await _anchor.AdvanceAsync(_generation,_anchorDigest!,generation,json,ct);
+            affected=await WriteCheckpoint(db,json,generation,_generation,_checkpointEstablished,ct);
+        }
+        catch when (_anchor is not null)
+        {
+            Volatile.Write(ref _checkpointFault,true);
+            Interlocked.Exchange(ref _lastSuccess,0);
+            throw;
+        }
         if(affected!=1)
         {
             Volatile.Write(ref _checkpointFault,true);
@@ -117,6 +144,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             throw new InvalidOperationException("Checkpoint missing or generation conflict.");
         }
         _checkpointEstablished=true;
+        if (_anchor is not null) _anchorDigest=CheckpointAnchor.Digest(json);
         _generation=generation;
         Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
     }
