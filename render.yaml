@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: uno-api
+    runtime: docker
+    plan: free
+    branch: main
+    rootDir: src/backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health/ready
+    autoDeployTrigger: off
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "10000"
+      - key: ConnectionStrings__DefaultConnection
+        sync: false
+      - key: Security__CheckpointKey
+        sync: false
+      - key: Jwt__SigningKey
+        sync: false
+      - key: AllowedHosts
+        sync: false
+      - key: Cors__AllowedOrigins__0
+        sync: false
+      - key: Email__FrontendUrl
+        sync: false
+      - key: Email__BrevoApiKey
+        sync: false
+      - key: Email__Sender
+        sync: false
