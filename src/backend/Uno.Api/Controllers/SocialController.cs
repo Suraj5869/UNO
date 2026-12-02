@@ -91,6 +91,7 @@ public sealed class SocialController(IServiceProvider services, RoomStore rooms)
         if(Source is not {} source)return StatusCode(503);
         await using var db=await source.OpenConnectionAsync(ct);
         await using var tx=await db.BeginTransactionAsync(ct);
+        await db.ExecuteAsync(new CommandDefinition("select pg_advisory_xact_lock(120602)",transaction:tx,cancellationToken:ct));
         await db.ExecuteAsync(new CommandDefinition("""
             delete from uno.friendships f using uno.player_profiles p
             where p.public_player_id=@PlayerId and least(f.requester_id,f.recipient_id)=least(@Id,p.user_id) and greatest(f.requester_id,f.recipient_id)=greatest(@Id,p.user_id);
@@ -104,17 +105,21 @@ public sealed class SocialController(IServiceProvider services, RoomStore rooms)
     public async Task<IActionResult> InviteFriend(Invite request,CancellationToken ct)
     {
         if(Source is not {} source)return StatusCode(503);
+        var roomCode=request.RoomCode.Trim().ToUpperInvariant();
         try {
-            if(!rooms.CanInvite(request.RoomCode,request.AccessToken,Id,Guid.TryParse(User.FindFirstValue("sid"),out var sid) ? sid : null))return Forbid();
+            if(!rooms.CanInvite(roomCode,request.AccessToken,Id,Guid.TryParse(User.FindFirstValue("sid"),out var sid) ? sid : null))return Forbid();
         } catch(KeyNotFoundException){return NotFound();} catch(UnauthorizedAccessException){return Forbid();}
         await using var db=await source.OpenConnectionAsync(ct);
+        await using var tx=await db.BeginTransactionAsync(ct);
+        await db.ExecuteAsync(new CommandDefinition("select pg_advisory_xact_lock(120602)",transaction:tx,cancellationToken:ct));
         var n=await db.ExecuteAsync(new CommandDefinition("""
             insert into uno.live_room_invitations(sender_id,recipient_id,room_code)
             select @Id,p.user_id,@RoomCode from uno.player_profiles p join uno.friendships f
             on least(f.requester_id,f.recipient_id)=least(@Id,p.user_id) and greatest(f.requester_id,f.recipient_id)=greatest(@Id,p.user_id)
-            where p.public_player_id=@PlayerId and f.status='accepted' on conflict(sender_id,recipient_id,room_code) do update set created_at=now(),expires_at=now()+interval '5 minutes'
+            where p.public_player_id=@PlayerId and f.status='accepted' on conflict(sender_id,recipient_id,room_code) do update set id=gen_random_uuid(),created_at=now(),expires_at=now()+interval '5 minutes'
             where uno.live_room_invitations.expires_at<=now()
-            """,new {Id,request.PlayerId,request.RoomCode},cancellationToken:ct));
+            """,new {Id,request.PlayerId,RoomCode=roomCode},tx,cancellationToken:ct));
+        await tx.CommitAsync(ct);
         return n==1?NoContent():Conflict(new {message="Friend unavailable or invitation already sent."});
     }
     [HttpPost("invitation")]
