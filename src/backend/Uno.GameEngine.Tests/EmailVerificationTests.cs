@@ -103,6 +103,7 @@ public sealed class EmailVerificationTests
         var values = new Dictionary<string,string?>
         {
             ["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=uno_api;SSL Mode=VerifyFull",
+            ["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull",
             ["AllowedHosts"]="api.example.test",
             ["Jwt:SigningKey"]=new string('x',32),
             ["Security:CheckpointKey"]=Convert.ToBase64String(new byte[32]),
