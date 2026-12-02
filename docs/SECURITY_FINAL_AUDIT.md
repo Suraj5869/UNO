@@ -1,6 +1,6 @@
 # Batch 12.6.7 — security audit status (2026-12-02)
 
-V1 release scope frozen. Release decision: pending latest CI. Independent rollback protection is optional and deferred by product decision; privileged whole-database rollback remains a documented residual risk.
+V1 release scope frozen. Release decision: Batch 12.6 CLOSED for V1 on 2026-12-02; proceed to deployment preparation. Independent rollback protection is optional and deferred by product decision; privileged whole-database rollback remains a documented residual risk.
 
 | Finding | Status |
 |---|---|
@@ -14,7 +14,7 @@ V1 release scope frozen. Release decision: pending latest CI. Independent rollba
 | F08 proxy validation | implemented, backend CI passed at fbb5c10 |
 | F09 limiter cleanup | bounded LRU cleanup, backend CI passed at fbb5c10 |
 | F10 limiter capacity | known credential fallback, backend CI passed at fbb5c10 |
-| F11 ws advisory GHSA-37g9-w4hg-h9qr | patched 7.5.14, registry integrity from Actions 46897568651; new CI required |
+| F11 ws advisory GHSA-37g9-w4hg-h9qr | patched 7.5.14, registry integrity from Actions 46897568651; verified by final security workflow |
 
 ## Independent anchor rollout
 Use a separately administered durable PostgreSQL instance with a different host and credentials; a separate schema in the main database is not sufficient. Establish TLS VerifyFull. The anchor runtime login must have only CONNECT, schema USAGE and table SELECT and UPDATE on generation,digest; no INSERT, DELETE, TRUNCATE or ownership. Provision as administrator:
@@ -37,6 +37,6 @@ The anchor is advanced first using generation and digest compare-and-swap. If ei
 ## Verification gates
 - Build and test 46896377510: backend and web passed; E2E last observed running.
 - Security 46896377429: dependency failed on ws, secrets and both CodeQL jobs passed. CodeQL execution success does not prove alerts absent.
-- Latest commit after anchor and dependency changes requires both workflows green.
+- Final acceptance baseline 08306c592ad0298814ef07c8d907b163afe77187: Build and test 46899114942 and Security checks 46899115008; all seven jobs passed.
 - Deferred follow-up: independent anchor provisioning and integration tests, additional audit coverage. V1 deployment still requires normal hosting configuration and smoke tests.
-- V1 security closure requires both latest workflows passing and no known unresolved high-severity release blocker.
+- V1 security closure criteria met. Deployment configuration and live smoke tests are the next phase.
