@@ -122,4 +122,17 @@ public sealed class FinalSecurityTests
         }
         finally { await tx.RollbackAsync(); }
     }
+    [Theory]
+    [InlineData("0.0.0.0",false)]
+    [InlineData("::",false)]
+    [InlineData("::ffff:0.0.0.0",false)]
+    [InlineData("224.0.0.1",false)]
+    [InlineData("255.255.255.255",false)]
+    [InlineData("ff02::1",false)]
+    [InlineData("192.0.2.1",true)]
+    [InlineData("2001:db8::1",true)]
+    public void TrustedProxyMustBeUnicast(string address,bool expected)
+    {
+        Assert.Equal(expected,Uno.Api.Authentication.ProductionConfiguration.IsTrustedProxyAddress(address));
+    }
 }
