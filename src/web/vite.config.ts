@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
     connections.add(url.origin);
     if (url.protocol === 'https:' || url.protocol === 'http:') connections.add(url.origin.replace(/^http/, 'ws'));
   }
-  const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src " + [...connections].join(' ');
+  const policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src " + [...connections].join(' ');
   return {
     plugins: [react(), {
       name: 'production-csp',
