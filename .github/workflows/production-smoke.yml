@@ -1,6 +1,11 @@
 name: Production Smoke Tests
 on:
   workflow_dispatch:
+    inputs:
+      gameplay:
+        description: 'Run isolated live gameplay and optional verified-account checks'
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -29,6 +34,10 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config=playwright.production.config.ts
+        env:
+          UNO_PRODUCTION_GAMEPLAY: ${{ inputs.gameplay && '1' || '0' }}
+          UNO_SMOKE_IDENTIFIER: ${{ secrets.UNO_SMOKE_IDENTIFIER }}
+          UNO_SMOKE_PASSWORD: ${{ secrets.UNO_SMOKE_PASSWORD }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
