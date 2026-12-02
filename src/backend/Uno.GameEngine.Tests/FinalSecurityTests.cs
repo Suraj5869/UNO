@@ -180,4 +180,15 @@ public sealed class FinalSecurityTests
     {
         Assert.Equal(expected,Uno.Api.Authentication.ProductionConfiguration.IsTrustedProxyAddress(address));
     }
+    [Fact]
+    public void IndependentAnchorRejectsRollbackMissingAndChangedDigest()
+    {
+        const string json = """{"Version":2,"Nonce":"abc","Ciphertext":"def","Tag":"ghi","Generation":8}""";
+        const string reordered = """{"Generation":8,"Tag":"ghi","Ciphertext":"def","Nonce":"abc","Version":2}""";
+        var anchor=new CheckpointAnchor.AnchorRow(8,CheckpointAnchor.Digest(json));
+        CheckpointAnchor.Verify(anchor,8,reordered);
+        Assert.Throws<InvalidOperationException>(()=>CheckpointAnchor.Verify(anchor,7,json));
+        Assert.Throws<InvalidOperationException>(()=>CheckpointAnchor.Verify(null,8,json));
+        Assert.Throws<InvalidOperationException>(()=>CheckpointAnchor.Verify(anchor,8,json.Replace("def","xyz")));
+    }
 }
