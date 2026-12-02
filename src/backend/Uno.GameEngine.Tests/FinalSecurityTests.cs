@@ -38,16 +38,61 @@ public sealed class FinalSecurityTests
     [Fact]
     public void SharedLimiterCapacityIsIndependentAcrossPartitions()
     {
-        var acquire = typeof(UnoHubThrottle).GetMethod("AcquireShared", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var ips = new Dictionary<string,(double Tokens,long Updated)>();
-        var seats = new Dictionary<string,(double Tokens,long Updated)>();
-        for (var i = 0; i < 10000; i++)
-            Assert.True((bool)acquire.Invoke(null, new object[] { ips, i.ToString() })!);
-        Assert.False((bool)acquire.Invoke(null, new object[] { ips, "overflow" })!);
-        Assert.True((bool)acquire.Invoke(null, new object[] { seats, "valid-seat" })!);
-        Assert.Equal(10000, ips.Count);
-        Assert.Single(seats);
+        var ips=new UnoHubThrottle.SharedBuckets(100);
+        var seats=new UnoHubThrottle.SharedBuckets(100);
+        for(var i=0;i<100;i++) Assert.Equal(UnoHubThrottle.Admission.Allowed,ips.Acquire(i.ToString(),0));
+        var overflow=ips.Acquire("overflow",0);
+        Assert.Equal(UnoHubThrottle.Admission.Capacity,overflow);
+        Assert.False(UnoHubThrottle.AllowsInvocation(overflow,null));
+        Assert.True(UnoHubThrottle.AllowsInvocation(overflow,seats.Acquire("valid-seat",0)));
+        Assert.False(UnoHubThrottle.AllowsInvocation(UnoHubThrottle.Admission.Throttled,UnoHubThrottle.Admission.Allowed));
+        Assert.False(UnoHubThrottle.AllowsInvocation(overflow,UnoHubThrottle.Admission.Throttled));
+        Assert.False(UnoHubThrottle.AllowsInvocation(overflow,UnoHubThrottle.Admission.Capacity));
+        Assert.Equal(100,ips.Count);
+        Assert.Equal(1,seats.Count);
     }
+
+    [Fact]
+    public void LimiterCleanupIsBoundedAndPreservesActiveBuckets()
+    {
+        var buckets=new UnoHubThrottle.SharedBuckets(200);
+        for(var i=0;i<200;i++) Assert.Equal(UnoHubThrottle.Admission.Allowed,buckets.Acquire(i.ToString(),0));
+        Assert.Equal(UnoHubThrottle.Admission.Allowed,buckets.Acquire("199",60000));
+        Assert.Equal(UnoHubThrottle.Admission.Allowed,buckets.Acquire("new",60001));
+        Assert.Equal(137,buckets.Count);
+        Assert.Equal(UnoHubThrottle.Admission.Allowed,buckets.Acquire("199",60001));
+        Assert.Equal(73,buckets.Count);
+        var single=new UnoHubThrottle.SharedBuckets(1);
+        for(var i=0;i<40;i++) Assert.Equal(UnoHubThrottle.Admission.Allowed,single.Acquire("seat",0));
+        Assert.Equal(UnoHubThrottle.Admission.Throttled,single.Acquire("seat",0));
+        Assert.Equal(UnoHubThrottle.Admission.Allowed,single.Acquire("seat",50));
+    }
+
+    [Fact]
+    public async Task EstablishedCheckpointCannotBeRecreatedAfterDeletion()
+    {
+        var cs=Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
+        if(string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.NotEqual("true",Environment.GetEnvironmentVariable("CI"));
+            return;
+        }
+        await using var db=new NpgsqlConnection(cs);
+        await db.OpenAsync();
+        await using var tx=await db.BeginTransactionAsync();
+        try
+        {
+            await db.ExecuteAsync("delete from uno.runtime_checkpoint where id=1",transaction:tx);
+            Assert.Equal(0,await RuntimeRecoveryService.WriteCheckpoint(db,"{}",1,0,true,default));
+            Assert.Equal(0,await RuntimeRecoveryService.WriteCheckpoint(db,"{}",8,7,true,default));
+            Assert.Equal(0L,await db.ExecuteScalarAsync<long>("select count(*) from uno.runtime_checkpoint where id=1",transaction:tx));
+            Assert.Equal(1,await RuntimeRecoveryService.WriteCheckpoint(db,"{}",1,0,false,default));
+            Assert.Equal(0,await RuntimeRecoveryService.WriteCheckpoint(db,"{}",2,0,true,default));
+            Assert.Equal(1,await RuntimeRecoveryService.WriteCheckpoint(db,"{}",2,1,true,default));
+        }
+        finally { await tx.RollbackAsync(); }
+    }
+
     [Fact]
     public async Task CheckpointWriterLeaseExcludesSecondDatabaseSession()
     {
