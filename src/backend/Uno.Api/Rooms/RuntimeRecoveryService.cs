@@ -50,6 +50,8 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     }
     public override async Task StartAsync(CancellationToken ct)
     {
+        try
+        {
         if(Source is {} source)
         {
             _ = Key();
@@ -87,6 +89,12 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
         await base.StartAsync(ct);
+        }
+        catch
+        {
+            await ReleaseLease();
+            throw;
+        }
     }
     private sealed record CheckpointRow(string Json,long Generation);
     private async Task Save(CancellationToken ct)
@@ -97,7 +105,9 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
         var db = _writerLease ?? owned!;
         var affected=await db.ExecuteAsync(new CommandDefinition("""
-            insert into uno.runtime_checkpoint(id,state,generation) values(1,cast(@Json as jsonb),@Generation)
+            insert into uno.runtime_checkpoint(id,state,generation)
+            select 1,cast(@Json as jsonb),@Generation
+            where @Previous=0 or exists(select 1 from uno.runtime_checkpoint where id=1)
             on conflict(id) do update set state=excluded.state,generation=excluded.generation,updated_at=now()
             where uno.runtime_checkpoint.generation=@Previous
             """,new { Json=json,Generation=generation,Previous=_generation },cancellationToken:ct));
@@ -123,18 +133,21 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         }
     }
     public static Task<int> CleanupExpiredInvitations(NpgsqlConnection db, CancellationToken ct) =>
-        db.ExecuteAsync(new CommandDefinition("delete from uno.live_room_invitations where id in (select id from uno.live_room_invitations where expires_at<=now() order by expires_at limit 1000)", cancellationToken:ct));
+        db.ExecuteAsync(new CommandDefinition("delete from uno.live_room_invitations where expires_at<=now() and id in (select id from uno.live_room_invitations where expires_at<=now() order by expires_at limit 1000)", cancellationToken:ct));
 
     public override async Task StopAsync(CancellationToken ct)
     {
         try { await base.StopAsync(ct); await Save(ct); }
-        finally
+        finally { await ReleaseLease(); }
+    }
+
+    private async Task ReleaseLease()
+    {
+        if (_writerLease is {} lease)
         {
-            if (_writerLease is {} lease)
-            {
-                try { await lease.ExecuteAsync("select pg_advisory_unlock(120603)"); }
-                finally { await lease.DisposeAsync(); _writerLease = null; }
-            }
+            _writerLease = null;
+            try { if (lease.State == System.Data.ConnectionState.Open) await lease.ExecuteAsync("select pg_advisory_unlock(120603)"); }
+            finally { await lease.DisposeAsync(); }
         }
     }
 }
