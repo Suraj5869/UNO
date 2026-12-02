@@ -5,6 +5,15 @@ namespace Uno.Api.Authentication;
 
 public static class ProductionConfiguration
 {
+    public static bool IsTrustedProxyAddress(string? value)
+    {
+        if (!System.Net.IPAddress.TryParse(value, out var ip)) return false;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any) || ip.IsIPv6Multicast) return false;
+        var bytes = ip.GetAddressBytes();
+        return bytes.Length != 4 || (bytes[0] != 0 && bytes[0] < 224);
+    }
+
     public static void Validate(IConfiguration config)
     {
         string Required(string name) => !string.IsNullOrWhiteSpace(config[name])
@@ -21,7 +30,7 @@ public static class ProductionConfiguration
         if (hosts.Length == 0 || hosts.Any(h => h.Contains('*') || Uri.CheckHostName(h) != UriHostNameType.Dns))
             throw new InvalidOperationException("AllowedHosts must list explicit DNS host names.");
         foreach (var proxy in config.GetSection("Security:TrustedProxies").GetChildren())
-            if (!System.Net.IPAddress.TryParse(proxy.Value, out var ip) || ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any) || ip.IsIPv6Multicast)
+            if (!IsTrustedProxyAddress(proxy.Value))
                 throw new InvalidOperationException("Trusted proxies must be explicit IP addresses.");
         if (System.Text.Encoding.UTF8.GetByteCount(Required("Jwt:SigningKey")) < 32)
             throw new InvalidOperationException("Jwt:SigningKey must contain at least 32 bytes.");
