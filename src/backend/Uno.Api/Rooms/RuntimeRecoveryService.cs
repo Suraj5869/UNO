@@ -11,9 +11,11 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 {
     private long _lastSuccess;
     private long _generation;
+    private bool _checkpointEstablished;
+    private bool _checkpointFault;
     private long _nextSocialCleanup;
     private NpgsqlConnection? _writerLease;
-    public bool Healthy => Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
+    public bool Healthy => !Volatile.Read(ref _checkpointFault) && Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
     private byte[] Key()
@@ -85,7 +87,9 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 }
             }
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
-            if(row is not null) { rooms.RestoreRuntime(Decrypt(row.Json,row.Generation)); _generation=row.Generation; }
+            if(row is not null) { rooms.RestoreRuntime(Decrypt(row.Json,row.Generation)); _generation=row.Generation; _checkpointEstablished=true; }
+            else if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
+                throw new InvalidOperationException("Production checkpoint missing; restore a trusted backup before startup.");
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
         await base.StartAsync(ct);
@@ -100,21 +104,31 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private async Task Save(CancellationToken ct)
     {
         if(Source is not {} source) return;
+        if (Volatile.Read(ref _checkpointFault)) throw new InvalidOperationException("Checkpoint recovery fault is latched.");
         var generation=checked(_generation+1);
         var json=Encrypt(rooms.ExportRuntime(),generation);
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
         var db = _writerLease ?? owned!;
-        var affected=await db.ExecuteAsync(new CommandDefinition("""
-            insert into uno.runtime_checkpoint(id,state,generation)
-            select 1,cast(@Json as jsonb),@Generation
-            where @Previous=0 or exists(select 1 from uno.runtime_checkpoint where id=1)
-            on conflict(id) do update set state=excluded.state,generation=excluded.generation,updated_at=now()
-            where uno.runtime_checkpoint.generation=@Previous
-            """,new { Json=json,Generation=generation,Previous=_generation },cancellationToken:ct));
-        if(affected!=1) throw new InvalidOperationException("Checkpoint generation conflict.");
+        var affected=await WriteCheckpoint(db,json,generation,_generation,_checkpointEstablished,ct);
+        if(affected!=1)
+        {
+            Volatile.Write(ref _checkpointFault,true);
+            Interlocked.Exchange(ref _lastSuccess,0);
+            throw new InvalidOperationException("Checkpoint missing or generation conflict.");
+        }
+        _checkpointEstablished=true;
         _generation=generation;
         Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
     }
+    public static Task<int> WriteCheckpoint(NpgsqlConnection db,string json,long generation,long previous,bool established,CancellationToken ct) =>
+        db.ExecuteAsync(new CommandDefinition(established ? """
+            update uno.runtime_checkpoint set state=cast(@Json as jsonb),generation=@Generation,updated_at=now()
+            where id=1 and generation=@Previous
+            """ : """
+            insert into uno.runtime_checkpoint(id,state,generation) values(1,cast(@Json as jsonb),@Generation)
+            on conflict(id) do nothing
+            """,new {Json=json,Generation=generation,Previous=previous},cancellationToken:ct));
+
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
         using var timer=new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -137,7 +151,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 
     public override async Task StopAsync(CancellationToken ct)
     {
-        try { await base.StopAsync(ct); await Save(ct); }
+        try { await base.StopAsync(ct); if (!Volatile.Read(ref _checkpointFault)) await Save(ct); }
         finally { await ReleaseLease(); }
     }
 
