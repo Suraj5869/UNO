@@ -36,11 +36,18 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync) return System.Text.Json.JsonSerializer.Serialize(new RuntimeCheckpoint(_roomsByCode.Values.Select(r=>r.ExportCheckpoint()).ToArray(),_tokensByRoomCode,_rematchCandidatesByRoomCode,_bots,_practiceMatches,_rankedMatches.ToArray(),_departed,_participation,_accounts,_pendingResults.Values.ToArray(),_captured.ToArray(),_matchmakingRooms.ToArray(),_seatSessions,_credentialExpiry));
     }
-    public void RestoreRuntime(string json)
+    public void RestoreRuntime(string json, bool replace = false)
     {
         var c=System.Text.Json.JsonSerializer.Deserialize<RuntimeCheckpoint>(json) ?? throw new InvalidOperationException("Invalid runtime checkpoint");
         lock (_sync)
         {
+            if (replace)
+            {
+                _roomsByCode.Clear(); _tokensByRoomCode.Clear(); _rematchCandidatesByRoomCode.Clear();
+                _bots.Clear(); _practiceMatches.Clear(); _rankedMatches.Clear(); _departed.Clear();
+                _participation.Clear(); _presence.Clear(); _seatSessions.Clear(); _accounts.Clear();
+                _pendingResults.Clear(); _captured.Clear(); _matchmakingRooms.Clear(); _credentialExpiry.Clear();
+            }
             foreach(var room in c.Rooms) _roomsByCode.Add(room.Code,UnoGameRoom.RestoreCheckpoint(room));
             foreach(var p in c.Tokens) { _tokensByRoomCode.Add(p.Key,p.Value); foreach(var token in p.Value) { _presence[token.Value]=(p.Key,token.Key,null,Now.AddSeconds(60)); _credentialExpiry[token.Value]=c.CredentialExpiry?.GetValueOrDefault(token.Value) ?? Now; } }
             foreach(var p in c.Rematches) _rematchCandidatesByRoomCode.Add(p.Key,p.Value);

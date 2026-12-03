@@ -76,10 +76,19 @@ public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
         if (!lease.IsAcquired) throw new HubException("Too many requests. Try again shortly.");
         return await next(context);
     }
+    public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
+    {
+        var admission = context.ServiceProvider.GetService<Rooms.RuntimeAdmission>();
+        if (admission is not null && !admission.RegisterConnection(context.Context.ConnectionId, context.Context.Abort))
+        { context.Context.Abort(); return; }
+        try { await next(context); }
+        catch { admission?.UnregisterConnection(context.Context.ConnectionId); throw; }
+    }
     public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
     {
         var admission = context.ServiceProvider.GetService<Rooms.RuntimeAdmission>();
         using var ticket = admission?.TryEnter();
+        admission?.UnregisterConnection(context.Context.ConnectionId);
         try { if (admission is null || ticket is not null) await next(context, exception); }
         finally
         {

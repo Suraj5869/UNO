@@ -84,6 +84,20 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             {
                 _writerLease = await RuntimeWriterLease.AcquireForDeploymentAsync(source, ct);
             }
+            await RestoreCheckpointAsync(db, ct);
+            Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
+        }
+        Admission?.Activate();
+        await base.StartAsync(ct);
+        }
+        catch
+        {
+            await ReleaseLease();
+            throw;
+        }
+    }
+    private async Task RestoreCheckpointAsync(NpgsqlConnection db, CancellationToken ct)
+    {
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
             if(row is not null)
             {
@@ -97,21 +111,13 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 }
                 else if (services.GetRequiredService<IHostEnvironment>().IsProduction())
                     logger.LogWarning("Independent checkpoint anchor is disabled; privileged database rollback detection is unavailable.");
-                rooms.RestoreRuntime(plaintext); _generation=row.Generation; _checkpointEstablished=true;
+                rooms.RestoreRuntime(plaintext, replace: _handedOver); _generation=row.Generation; _checkpointEstablished=true;
             }
             else if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
                 throw new InvalidOperationException("Production checkpoint missing; restore a trusted backup before startup.");
-            Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
-        }
-        Admission?.Activate();
-        await base.StartAsync(ct);
-        }
-        catch
-        {
-            await ReleaseLease();
-            throw;
-        }
+
     }
+
     private sealed record CheckpointRow(string Json,long Generation);
     private async Task Save(CancellationToken ct)
     {
@@ -160,12 +166,38 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         while(await timer.WaitForNextTickAsync(ct))
         {
             try {
-                if (_handedOver) continue;
+                if (_handedOver)
+                {
+                    if (Source is not {} recoverySource || Volatile.Read(ref _checkpointFault)) continue;
+                    var candidate = await RuntimeWriterLease.TryRecoverAsync(recoverySource, ct);
+                    if (candidate is null) continue;
+                    _writerLease = candidate;
+                    try
+                    {
+                        await RestoreCheckpointAsync(candidate.Connection, ct);
+                        Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
+                        _handedOver = false;
+                        Admission?.Activate();
+                        logger.LogInformation("Runtime ownership recovered after replacement exited");
+                    }
+                    catch
+                    {
+                        await ReleaseLease();
+                        throw;
+                    }
+                    continue;
+                }
                 if (_writerLease is not null && await _writerLease.HandoverRequestedAsync(ct))
                 {
                     logger.LogInformation("Deployment handover requested; draining runtime operations");
                     if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct);
                     await Save(ct);
+                    // A cancelled contender need not interrupt the current owner.
+                    if (!await _writerLease.HandoverRequestedAsync(ct))
+                    {
+                        Admission?.Activate();
+                        continue;
+                    }
                     _handedOver = true;
                     await ReleaseLease();
                     logger.LogInformation("Runtime writer released for replacement");
@@ -179,7 +211,17 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                     await CleanupExpiredInvitations(db, ct);
                 }
             }
-            catch(Exception ex) when(ex is not OperationCanceledException) { logger.LogError(ex,"Runtime checkpoint failed"); }
+            catch(Exception ex) when(ex is not OperationCanceledException)
+            {
+                logger.LogError(ex,"Runtime checkpoint failed");
+                if (_writerLease is not null && _writerLease.Connection.State != System.Data.ConnectionState.Open)
+                {
+                    if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct);
+                    Volatile.Write(ref _checkpointFault, true);
+                    await ReleaseLease();
+                    services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+                }
+            }
         }
     }
     public static Task<int> CleanupExpiredInvitations(NpgsqlConnection db, CancellationToken ct) =>

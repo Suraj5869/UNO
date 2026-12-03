@@ -51,6 +51,29 @@ public sealed class RuntimeWriterLease : IAsyncDisposable
         }
     }
 
+    // A drained owner may recover only when no candidate is requesting ownership.
+    public static async Task<RuntimeWriterLease?> TryRecoverAsync(NpgsqlDataSource source, CancellationToken ct)
+    {
+        var connection = await source.OpenConnectionAsync(ct);
+        var retained = false;
+        try
+        {
+            if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120604)", cancellationToken: ct))) return null;
+            if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120603)", cancellationToken: ct))) return null;
+            await connection.ExecuteAsync(new CommandDefinition("select pg_advisory_unlock(120604)", cancellationToken: ct));
+            retained = true;
+            return new RuntimeWriterLease(connection);
+        }
+        finally
+        {
+            if (!retained)
+            {
+                try { if (connection.State == System.Data.ConnectionState.Open) await connection.ExecuteAsync("select pg_advisory_unlock_all()"); }
+                finally { await connection.DisposeAsync(); }
+            }
+        }
+    }
+
     public async Task<bool> HandoverRequestedAsync(CancellationToken ct)
     {
         if (!await Connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120604)", cancellationToken: ct))) return true;

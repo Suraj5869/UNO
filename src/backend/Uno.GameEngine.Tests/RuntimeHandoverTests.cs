@@ -19,6 +19,34 @@ public sealed class RuntimeHandoverTests
     }
 
     [Fact]
+    public async Task DrainDisconnectsIdleClientsAfterAdmittedWork()
+    {
+        var admission = new RuntimeAdmission();
+        var disconnected = false;
+        Assert.True(admission.RegisterConnection("client", () => disconnected = true));
+        using var ticket = admission.TryEnter();
+        var drain = admission.DrainAsync();
+        Assert.False(disconnected);
+        Assert.False(admission.RegisterConnection("late", () => {}));
+        ticket!.Dispose();
+        await drain;
+        Assert.True(disconnected);
+    }
+
+    [Fact]
+    public async Task AbandonedReplacementAllowsPreviousOwnerToRecover()
+    {
+        var cs = Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(cs)) { Assert.NotEqual("true", Environment.GetEnvironmentVariable("CI")); return; }
+        await using var source = NpgsqlDataSource.Create(cs);
+        await using var owner = await RuntimeWriterLease.AcquireAsync(source, CancellationToken.None);
+        Assert.Null(await RuntimeWriterLease.TryRecoverAsync(source, CancellationToken.None));
+        await owner.DisposeAsync();
+        await using var recovered = await RuntimeWriterLease.TryRecoverAsync(source, CancellationToken.None);
+        Assert.NotNull(recovered);
+    }
+
+    [Fact]
     public async Task ReplacementRequestsAndAcquiresExclusiveWriter()
     {
         var cs = Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
