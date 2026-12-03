@@ -49,7 +49,8 @@ test('a player can call UNO within the three-second grace period and all clients
     await actor.page.getByRole('button', { name: 'UNO!' }).click();
     for (const player of players) {
       await expect(player.page.locator('.uno-banner')).toHaveCount(0);
-      await expect(player.page.locator('.uno-celebration-layer')).toContainText(actor.name + ' says UNO!');
+      await expect(player.page.locator('.turn-avatar-frame .uno-seat-bubble')).toHaveAttribute('aria-label', actor.name + ' says UNO!');
+      await expect(player.page.locator('.uno-celebration-layer')).toHaveCount(0);
     }
   } finally {
     await closePlayers(players);

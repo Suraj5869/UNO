@@ -37,6 +37,8 @@ public sealed record GameStateResponse(
         if (string.IsNullOrEmpty(revision) || !string.Equals(Revision(room), revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Game state changed. Refresh and retry.");
     }
+    public DateTimeOffset ServerNowUtc { get; init; }
+    public DateTimeOffset? UnoCallDeadlineUtc { get; init; }
     public GameVariant Variant { get; init; }
     public Guid MatchId { get; init; }
     public long SnapshotSequence { get; init; }
@@ -89,7 +91,7 @@ public sealed record GameStateResponse(
                     isViewer
                         ? gamePlayer.Hand.Select(UnoCardResponse.From).ToArray()
                         : null);
-            }).ToArray()) { SnapshotSequence = SnapshotOrder.Next(), MatchId = game.MatchId, Variant = game.Variant, ActionRevision = Revision(room) };
+            }).ToArray()) { SnapshotSequence = SnapshotOrder.Next(), MatchId = game.MatchId, Variant = game.Variant, ServerNowUtc = DateTimeOffset.UtcNow, UnoCallDeadlineUtc = game.UnoCallDeadlineUtc, ActionRevision = Revision(room) };
     }
 }
 
