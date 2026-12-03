@@ -13,6 +13,35 @@ namespace Uno.Api.Rooms;
 public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, TimeProvider? clock = null)
 {
     private readonly object _sync = new();
+    private DateTimeOffset? _drainUntil;
+    private Guid? _drainId;
+    public sealed record DeploymentStatus(bool Draining, int ActiveMatches, DateTimeOffset? Deadline, Guid? Id);
+    public DeploymentStatus GetDeploymentStatus()
+    {
+        lock (_sync)
+        {
+            if (_drainUntil is {} deadline && Now >= deadline.AddMinutes(5)) { _drainUntil = null; _drainId = null; }
+            return new(_drainUntil.HasValue, _roomsByCode.Values.Count(r => r.Game?.Status == GameStatus.InProgress), _drainUntil, _drainId);
+        }
+    }
+    public DeploymentStatus BeginDeployment(Guid id, int minutes)
+    {
+        lock (_sync)
+        {
+            var current = GetDeploymentStatus();
+            if (current.Draining && current.Id != id) throw new InvalidOperationException("Another deployment is draining.");
+            if (!current.Draining) { _drainId = id; _drainUntil = Now.AddMinutes(minutes); }
+            return GetDeploymentStatus();
+        }
+    }
+    public void CancelDeployment(Guid id)
+    {
+        lock (_sync) { if (_drainId == id) { _drainId = null; _drainUntil = null; } }
+    }
+    private void RequireNewMatchAdmission()
+    {
+        if (GetDeploymentStatus().Draining) throw new InvalidOperationException("Server update in progress. New matches will be available shortly.");
+    }
     private readonly Dictionary<Guid, DateTimeOffset> _credentialExpiry = new();
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
     private bool CredentialActive(Guid seat) => _credentialExpiry.TryGetValue(seat, out var expiry) && expiry > Now;
@@ -31,18 +60,31 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     private readonly Dictionary<Guid,HashSet<Guid>> _participation = new();
     private readonly Dictionary<Guid,(string Code,string Token,string? Connection,DateTimeOffset? Expires)> _presence = new();
 
-    public sealed record RuntimeCheckpoint(UnoGameRoom.Checkpoint[] Rooms,Dictionary<string,Dictionary<string,Guid>> Tokens,Dictionary<string,Dictionary<Guid,string>> Rematches,Dictionary<Guid,BotDifficulty> Bots,Dictionary<Guid,int> Practice,Guid[] Ranked,Dictionary<Guid,List<ResultPlayer>> Departed,Dictionary<Guid,HashSet<Guid>> Participation,Dictionary<Guid,Guid> Accounts,CompletedMatch[] Pending,Guid[] Captured,string[] Queues, Dictionary<Guid,Guid>? SeatSessions = null, Dictionary<Guid,DateTimeOffset>? CredentialExpiry = null);
-    public string ExportRuntime()
+    public sealed record RuntimeCheckpoint(UnoGameRoom.Checkpoint[] Rooms,Dictionary<string,Dictionary<string,Guid>> Tokens,Dictionary<string,Dictionary<Guid,string>> Rematches,Dictionary<Guid,BotDifficulty> Bots,Dictionary<Guid,int> Practice,Guid[] Ranked,Dictionary<Guid,List<ResultPlayer>> Departed,Dictionary<Guid,HashSet<Guid>> Participation,Dictionary<Guid,Guid> Accounts,CompletedMatch[] Pending,Guid[] Captured,string[] Queues, Dictionary<Guid,Guid>? SeatSessions = null, Dictionary<Guid,DateTimeOffset>? CredentialExpiry = null, DateTimeOffset? HandoverAt = null);
+    public string ExportRuntime(bool handover = false)
     {
-        lock (_sync) return System.Text.Json.JsonSerializer.Serialize(new RuntimeCheckpoint(_roomsByCode.Values.Select(r=>r.ExportCheckpoint()).ToArray(),_tokensByRoomCode,_rematchCandidatesByRoomCode,_bots,_practiceMatches,_rankedMatches.ToArray(),_departed,_participation,_accounts,_pendingResults.Values.ToArray(),_captured.ToArray(),_matchmakingRooms.ToArray(),_seatSessions,_credentialExpiry));
+        lock (_sync) return System.Text.Json.JsonSerializer.Serialize(new RuntimeCheckpoint(_roomsByCode.Values.Select(r=>r.ExportCheckpoint()).ToArray(),_tokensByRoomCode,_rematchCandidatesByRoomCode,_bots,_practiceMatches,_rankedMatches.ToArray(),_departed,_participation,_accounts,_pendingResults.Values.ToArray(),_captured.ToArray(),_matchmakingRooms.ToArray(),_seatSessions,_credentialExpiry,handover ? Now : null));
     }
-    public void RestoreRuntime(string json)
+    public void RestoreRuntime(string json, bool replace = false)
     {
         var c=System.Text.Json.JsonSerializer.Deserialize<RuntimeCheckpoint>(json) ?? throw new InvalidOperationException("Invalid runtime checkpoint");
         lock (_sync)
         {
-            foreach(var room in c.Rooms) _roomsByCode.Add(room.Code,UnoGameRoom.RestoreCheckpoint(room));
-            foreach(var p in c.Tokens) { _tokensByRoomCode.Add(p.Key,p.Value); foreach(var token in p.Value) { _presence[token.Value]=(p.Key,token.Key,null,Now.AddSeconds(60)); _credentialExpiry[token.Value]=c.CredentialExpiry?.GetValueOrDefault(token.Value) ?? Now; } }
+            if (replace)
+            {
+                _roomsByCode.Clear(); _tokensByRoomCode.Clear(); _rematchCandidatesByRoomCode.Clear();
+                _bots.Clear(); _practiceMatches.Clear(); _rankedMatches.Clear(); _departed.Clear();
+                _participation.Clear(); _presence.Clear(); _seatSessions.Clear(); _accounts.Clear();
+                _pendingResults.Clear(); _captured.Clear(); _matchmakingRooms.Clear(); _credentialExpiry.Clear();
+            }
+            foreach(var room in c.Rooms)
+            {
+                var restored = UnoGameRoom.RestoreCheckpoint(room);
+                if (c.HandoverAt is {} paused) restored.Game?.ResumeAfterHandover(Now - paused);
+                _roomsByCode.Add(room.Code,restored);
+            }
+            _drainUntil = null; _drainId = null;
+            foreach(var p in c.Tokens) { _tokensByRoomCode.Add(p.Key,p.Value); foreach(var token in p.Value) { _presence[token.Value]=(p.Key,token.Key,null,Now.AddSeconds(c.HandoverAt.HasValue ? 120 : 60)); _credentialExpiry[token.Value]=c.CredentialExpiry?.GetValueOrDefault(token.Value) ?? Now; } }
             foreach(var p in c.Rematches) _rematchCandidatesByRoomCode.Add(p.Key,p.Value);
             foreach(var p in c.Bots) _bots.Add(p.Key,p.Value);
             foreach(var p in c.Practice) _practiceMatches.Add(p.Key,p.Value);
@@ -146,6 +188,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (_matchmakingRooms.Contains(room.Code)) throw new InvalidOperationException("Bots are not allowed in public queues.");
             if (AuthorizeParticipant(code,token)!=room.CreatorPlayerId) throw new UnauthorizedAccessException("Only the host can add bots.");
@@ -201,6 +244,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
             throw new ArgumentException("Choose 2–10 players and a valid rule set.");
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             if (userId.HasValue && _roomsByCode.Values.Any(room =>
                 _matchmakingRooms.Contains(room.Code) && room.Players.Any(p => _accounts.GetValueOrDefault(p.Id) == userId.Value)))
                 throw new InvalidOperationException("Your account is already searching for a match.");
@@ -260,6 +304,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
 
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             if (_roomsByCode.Count >= 500) throw new InvalidOperationException("Room capacity reached. Try again later.");
             if (userId.HasValue && _accounts.Values.Count(id => id == userId.Value) >= 3) throw new InvalidOperationException("Too many active rooms.");
             if (_roomsByCode.ContainsKey(room.Code))
@@ -291,6 +336,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
 
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (_matchmakingRooms.Contains(room.Code) && !publicQueue) throw new InvalidOperationException("Join public matches through matchmaking.");
             if (userId.HasValue && room.Players.Any(p => _accounts.GetValueOrDefault(p.Id) == userId.Value))
@@ -316,6 +362,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (string.IsNullOrWhiteSpace(accessToken) ||
                 !_tokensByRoomCode[room.Code].TryGetValue(accessToken, out var playerId) || !CredentialActive(playerId))
@@ -363,6 +410,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (string.IsNullOrWhiteSpace(accessToken) ||
                 !_tokensByRoomCode[room.Code].TryGetValue(accessToken, out var playerId) || !CredentialActive(playerId))

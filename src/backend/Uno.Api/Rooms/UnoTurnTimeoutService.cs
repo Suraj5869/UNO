@@ -1,12 +1,14 @@
 using Uno.GameEngine;
 namespace Uno.Api.Rooms;
-public sealed class UnoTurnTimeoutService(RoomStore roomStore, RoomRealtimePublisher publisher, ILogger<UnoTurnTimeoutService> logger) : BackgroundService
+public sealed class UnoTurnTimeoutService(RoomStore roomStore, RoomRealtimePublisher publisher, ILogger<UnoTurnTimeoutService> logger, RuntimeAdmission? admission = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
+            using var ticket = admission?.TryEnter();
+            if (admission is not null && ticket is null) continue;
             foreach (var expired in roomStore.ExpireDisconnected())
             {
                 try { await publisher.PublishRoomAsync(expired); await publisher.PublishGameStateAsync(expired); }

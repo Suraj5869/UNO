@@ -1,6 +1,7 @@
 using Npgsql;
 using Uno.Api.Rooms;
 
+[Collection("Runtime writer lease")]
 public sealed class RuntimeWriterLeaseTests
 {
     [Fact]

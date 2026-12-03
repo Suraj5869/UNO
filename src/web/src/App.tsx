@@ -38,6 +38,23 @@ export default function App() {
 }
 
 function GameApp({ player, logout, updateProfile }: { player: Profile | null; logout: () => Promise<void>; updateProfile: (p: Profile) => void }) {
+  const [deploymentDraining, setDeploymentDraining] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const poll = async () => {
+      try {
+        const response = await fetch(API + '/api/health/deployment', { cache: 'no-store' });
+        if (response.ok) {
+          const status = await response.json();
+          if (active) setDeploymentDraining(status.draining === true);
+        }
+      } catch { /* Retain last known state; server enforces admission. */ }
+    };
+    void poll();
+    const timer = window.setInterval(poll, 10000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, []);
+  const [reconnecting, setReconnecting] = useState(false);
   const [botCount,setBotCount]=useState(1);
   const [botDifficulty,setBotDifficulty]=useState(1);
   const [name, setName] = useState(player?.displayName ?? '');
@@ -179,7 +196,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
     if (!access) return;
     let active = true;
     lastActionSequence.current = 0;
-    const connection = new HubConnectionBuilder().withUrl(HUB, { accessTokenFactory: accountAccessToken }).withAutomaticReconnect().configureLogging(LogLevel.Warning).build();
+    const connection = new HubConnectionBuilder().withUrl(HUB, { accessTokenFactory: accountAccessToken }).withAutomaticReconnect({ nextRetryDelayInMilliseconds: context => context.elapsedMilliseconds < 120000 ? 2000 : null }).configureLogging(LogLevel.Warning).build();
     connection.on('RoomUpdated', (value: Room) => {
       if (!active || completedGameRef.current) return;
       if (!acceptRoom(value)) return;
@@ -205,23 +222,46 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
       setUnoAnimationKey(key => key + 1);
       window.setTimeout(() => setUnoAnnouncement(current => current === announcement ? '' : current), 3200);
     });
-    connection.onreconnected(async () => {
-      try {
-        const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
-        const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
-        if (value && active) { acceptGame(value); }
-        if (active) setNotice('Reconnected to the room.');
-      } catch (e) { if (active) setError(e instanceof Error ? e.message : 'Could not rejoin room.'); }
-    });
-    connection.start().then(async () => {
-      if (!active) { await connection.stop(); return; }
+    const rejoin = async () => {
       const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
-      if (active) setHub(connection);
+      if (!active) return;
+      lastRoomSequence.current = 0;
+      lastGameSequence.current = 0;
+      lastActionSequence.current = 0;
+      acceptRoom(joined);
       const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
-      if (value && active) { acceptGame(value); }
-      await refresh();
-    }).catch(e => { if (active) setError('Realtime connection failed: ' + (e instanceof Error ? e.message : 'check API URL and HTTPS certificate')); });
-    return () => { active = false; setHub(old => old === connection ? null : old); void connection.stop(); };
+      if (!active) return;
+      if (value) acceptGame(value);
+      setHub(connection);
+      setReconnecting(false);
+    };
+    let retry: number | undefined;
+    const start = async () => {
+      if (!active) return;
+      try {
+        await connection.start();
+        if (!active) { await connection.stop(); return; }
+        await rejoin();
+      } catch {
+        if (!active) return;
+        setReconnecting(true);
+        if (connection.state === 'Connected') { await connection.stop(); return; }
+        retry = window.setTimeout(start, 2000);
+      }
+    };
+    connection.onreconnecting(() => { if (active) { setHub(null); setReconnecting(true); } });
+    connection.onreconnected(async () => {
+      try { await rejoin(); if (active) setNotice('Reconnected to the room.'); }
+      catch { if (active) await connection.stop(); }
+    });
+    connection.onclose(() => {
+      if (!active) return;
+      setHub(null); setReconnecting(true);
+      window.clearTimeout(retry);
+      retry = window.setTimeout(start, 2000);
+    });
+    void start();
+    return () => { active = false; window.clearTimeout(retry); setReconnecting(false); setHub(old => old === connection ? null : old); void connection.stop(); };
   }, [access?.playerId, access?.room.code, access?.accessToken, refresh]);
 
   // A ref closes the gap before React commits disabled button state.
@@ -371,10 +411,10 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
     <header className="topbar"><div className="topbar-left"><a className="brand" href="#" onClick={e => e.preventDefault()}><span className="brand-mark">U</span><span>UNO<span className="brand-dot">.</span></span></a></div><div className="topbar-right">{!player && <AudioControls/>}{access && hub?.state !== 'Connected' && <span className="connection-pill">Connecting</span>}{!access && !player && <button className="button button-quiet button-small" onClick={() => void logout().catch(() => undefined)}>Exit guest</button>}{access && <button className="button button-quiet button-small" onClick={() => void leave()}>Leave room</button>}{player && <SocialPanel inRoom={!!access} room={access && room?.status===0 && !quickMatch ? {code:access.room.code,token:access.accessToken}:undefined} onJoin={async code=>{if(access)throw new Error('Leave your current room before joining an invitation.');const value=await api<Access>('/api/rooms/'+encodeURIComponent(code)+'/join',{method:'POST',body:JSON.stringify({displayName:player.displayName})});keepAccess(value);}}/>}{player && <ProfileMenu player={player} logout={logout} inRoom={!!access} onUpdate={p => { updateProfile(p); setName(p.displayName); }}/>}</div></header>
     <main className="main-content">
       {!access || !room ? <section className="batch2-screen">
-        {entryMode === 'home' ? <><div className="dashboard-hero"><div><span className="dashboard-kicker">THE CLASSIC CARD GAME</span><h1>Ready to <em>play?</em></h1><p>{player ? 'Welcome back, ' + player.displayName + '!' : 'Welcome, player!'} Your next victory awaits.</p></div><img src={import.meta.env.BASE_URL + 'auth-cards.svg'} alt="" /></div><div className="dashboard-content">{!player && <div className="dashboard-guest"><label htmlFor="display-name">Your display name</label><input id="display-name" value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="e.g. CardShark"/></div>}<h2>Choose how to play</h2><div className="dashboard-modes">
-          <button className="dashboard-tile tile-match" disabled={busy} onClick={() => {setError("");setEntryMode("match");}}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><path d="M57 6 19 55h30l-7 39 40-54H53z" fill="#fff7e8" stroke="#a86b0c" strokeWidth="3" strokeLinejoin="round"/></svg></span><strong>Ranked</strong><small>Compete with online players</small><span className="tile-arrow">→</span></button>
-          <button className="dashboard-tile tile-friends" disabled={busy} onClick={() => setEntryMode('friends')}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="34" cy="30" r="16" fill="#ffe5bb"/><circle cx="72" cy="36" r="13" fill="#ffe5bb"/><path d="M8 83V65q0-20 26-20t26 20v18z" fill="#fff7e8"/><path d="M64 55q27-7 29 17v11H65z" fill="#b8f7df"/></svg></span><strong>Play with Friends</strong><small>Create or join a private room</small><span className="tile-arrow">→</span></button>
-          <button className="dashboard-tile tile-bots" disabled={busy} onClick={()=>{setError("");setEntryMode("bots");}}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><rect x="15" y="29" width="70" height="52" rx="18" fill="#d7d7ff"/><path d="M50 29V15" stroke="#d7d7ff" strokeWidth="6"/><circle cx="50" cy="12" r="6" fill="#ffc83d"/><circle cx="36" cy="51" r="7" fill="#3436a8"/><circle cx="64" cy="51" r="7" fill="#3436a8"/><path d="M38 66h24" stroke="#3436a8" strokeWidth="4" strokeLinecap="round"/></svg></span><strong>Play vs Bots</strong><small>Practice and earn XP</small><span className="tile-arrow">→</span></button>
+        {entryMode === 'home' ? <><div className="dashboard-hero"><div><span className="dashboard-kicker">THE CLASSIC CARD GAME</span><h1>Ready to <em>play?</em></h1><p>{player ? 'Welcome back, ' + player.displayName + '!' : 'Welcome, player!'} Your next victory awaits.</p></div><img src={import.meta.env.BASE_URL + 'auth-cards.svg'} alt="" /></div><div className="dashboard-content">{!player && <div className="dashboard-guest"><label htmlFor="display-name">Your display name</label><input id="display-name" value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="e.g. CardShark"/></div>}{deploymentDraining && <p role="status" className="deployment-notice">Server update in progress. Existing matches can continue normally. New matches will be available shortly.</p>}<h2>Choose how to play</h2><div className="dashboard-modes">
+          <button className="dashboard-tile tile-match" disabled={busy || deploymentDraining} onClick={() => {setError("");setEntryMode("match");}}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><path d="M57 6 19 55h30l-7 39 40-54H53z" fill="#fff7e8" stroke="#a86b0c" strokeWidth="3" strokeLinejoin="round"/></svg></span><strong>Ranked</strong><small>Compete with online players</small><span className="tile-arrow">→</span></button>
+          <button className="dashboard-tile tile-friends" disabled={busy || deploymentDraining} onClick={() => setEntryMode('friends')}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><circle cx="34" cy="30" r="16" fill="#ffe5bb"/><circle cx="72" cy="36" r="13" fill="#ffe5bb"/><path d="M8 83V65q0-20 26-20t26 20v18z" fill="#fff7e8"/><path d="M64 55q27-7 29 17v11H65z" fill="#b8f7df"/></svg></span><strong>Play with Friends</strong><small>Create or join a private room</small><span className="tile-arrow">→</span></button>
+          <button className="dashboard-tile tile-bots" disabled={busy || deploymentDraining} onClick={()=>{setError("");setEntryMode("bots");}}><span className="tile-art" aria-hidden="true"><svg viewBox="0 0 100 100"><rect x="15" y="29" width="70" height="52" rx="18" fill="#d7d7ff"/><path d="M50 29V15" stroke="#d7d7ff" strokeWidth="6"/><circle cx="50" cy="12" r="6" fill="#ffc83d"/><circle cx="36" cy="51" r="7" fill="#3436a8"/><circle cx="64" cy="51" r="7" fill="#3436a8"/><path d="M38 66h24" stroke="#3436a8" strokeWidth="4" strokeLinecap="round"/></svg></span><strong>Play vs Bots</strong><small>Practice and earn XP</small><span className="tile-arrow">→</span></button>
           
         </div><h2>Explore game modes</h2><div className="variant-strip">{variants.map(v => <div key={v.id} className={v.enabled ? "variant-active" : undefined}><strong>{v.name}</strong><small>{v.enabled ? "Ready to play" : "Coming soon"}</small></div>)}</div></div></> : entryMode==='match'||entryMode==='bots' ? <div className="batch2-room-layout play-setup"><div className="batch2-room-intro"><button className="batch2-back" disabled={busy} onClick={()=>{setError('');setEntryMode('home');}}>← Back to home</button><h1>{entryMode==='match'?'Ranked':'Play vs Bots'}</h1><p>{entryMode==='match'?'Find online opponents who play by your rules.':'Sharpen your skills at your own pace.'}</p><img src={import.meta.env.BASE_URL+'auth-cards.svg'} alt=""/></div><div className="batch2-room-panel"><h2>Match settings</h2>{!player&&<div className="dashboard-guest"><label htmlFor="display-name">Your display name</label><input id="display-name" value={name} onChange={e=>setName(e.target.value)} maxLength={24} placeholder="e.g. CardShark"/></div>}{entryMode==='match'?<><div className="play-setup-fields"><label>Players per match<select value={matchPlayers} onChange={e=>setMatchPlayers(Number(e.target.value))} disabled={busy}>{Array.from({length:9},(_,i)=><option key={i+2} value={i+2}>{i+2} players</option>)}</select></label><label>Match rules<select value={matchRules} onChange={e=>setMatchRules(Number(e.target.value) as RuleSet)} disabled={busy}><option value={0}>Official</option><option value={1}>House</option></select></label></div><button className="batch2-primary" disabled={busy||!name.trim()} onClick={()=>void findMatch()}>{busy?'Finding match…':'Find match →'}</button></>:<><div className="play-setup-fields">{botSettings(9)}<label>Match rules<select value={rule} disabled={busy} onChange={e=>setRule(Number(e.target.value) as RuleSet)}><option value={0}>Official</option><option value={1}>House</option></select></label></div><small className="batch2-hint">Practice matches award lifetime XP only.</small><button className="batch2-primary" disabled={busy||!name.trim()} onClick={()=>void startPractice()}>{busy?'Starting game…':'Start game →'}</button></>}</div></div> : <div className="batch2-room-layout"><div className="batch2-room-intro"><button className="batch2-back" disabled={busy} onClick={() => setEntryMode('home')}>← Back to home</button><h1>Play with Friends</h1><p>Bring your favorite people to the table.</p><img src={import.meta.env.BASE_URL + 'auth-cards.svg'} alt=""/></div><div className="batch2-room-panel">{!player && <div className="dashboard-guest"><label htmlFor="display-name">Your display name</label><input id="display-name" value={name} onChange={e => setName(e.target.value)} maxLength={24} placeholder="e.g. CardShark"/></div>}<h2>Private table</h2><button className="batch2-primary" disabled={busy} onClick={() => void create()}>{busy ? 'Please wait…' : '＋ Create private room'}</button><div className="friends-divider"><span>OR JOIN FRIENDS</span></div><form onSubmit={join} className="join-form batch3-join"><label htmlFor="friend-code">Room code</label><input id="friend-code" aria-label="Room code" value={codeInput} onChange={e => setCodeInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} maxLength={6} required minLength={6} autoComplete="off" spellCheck={false} placeholder="Enter room code"/><button className="batch2-secondary" disabled={busy || codeInput.trim().length !== 6}>{busy ? "Joining…" : "Join room →"}</button></form></div></div>}
       </section> : <section className="room-view">
@@ -399,6 +439,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
       </section>}
       {access && game && game.gameStatus !== 1 && unoAnnouncement && <div className="uno-celebration-layer" key={unoAnimationKey} role="status" aria-live="polite"><div className="uno-celebration-card"><span className="uno-burst" aria-hidden="true">✦</span><span className="uno-word">UNO!</span><strong>{unoAnnouncement}</strong><span className="uno-subtitle">ONE CARD LEFT. MAKE IT COUNT.</span></div></div>}
       {access && game && game.gameStatus === 1 && <div className={"game-over-overlay"+(feedback.motion?"":" feedback-motion-off")} role="dialog" aria-modal="true" aria-labelledby="game-over-title"><div className="game-over-card batch4-victory"><div className="victory-confetti" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{left:(i*37%100)+"%",top:(i*23%100)+"%", background:["#ffca27","#ff626b","#24bd98","#7d91ff"][i%4],animationDelay:(i%7)*.13+"s",transform:"rotate("+(i*31)+"deg)"}}/>)}</div><div className="winner-medallion" aria-hidden="true">🏆</div><span className="mini-label">{winner?.playerId === game.viewerPlayerId ? "VICTORY!" : "MATCH COMPLETE"}</span><h2 id="game-over-title">{winner ? winner.displayName + " wins!" : "Game over!"}</h2><p>{winner ? "A perfect finish. The table belongs to " + winner.displayName + "." : "This match has ended. Ready for another round?"}</p><div className="winner-stats"><span><strong>{game.players.length}</strong><small>PLAYERS</small></span><span><strong>{game.discardPileCount}</strong><small>CARDS PLAYED</small></span><span><strong>{game.ruleSet === 1 ? "HOUSE" : "OFFICIAL"}</strong><small>RULE SET</small></span></div>{player && <MatchReward key={game.matchId} matchId={game.matchId} player={player} onUpdate={updateProfile}/>}<div className="winner-actions"><button className="button button-primary winner-exit" disabled={busy} onClick={() => void playAgain()}>{busy ? 'Preparing lobby…' : 'Play Again'} <span>↻</span></button><button className="button button-secondary winner-home" disabled={busy} onClick={() => void leave()}>Back to Home</button></div><p className="result-footnote">Choose your next move. Players who opt into the rematch will meet in a fresh lobby.</p></div></div>}
+      {access && reconnecting && <div className="game-over-overlay" role="status" aria-live="polite"><div className="game-over-card"><LoadingScreen title="Reconnecting to your match" compact/><p>Your room is saved. Waiting for the server to become available.</p></div></div>}
       {error && <div className="toast toast-error" role="alert"><span>!</span><div><strong>Something went wrong</strong><p>{error}</p></div><button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
       {notice && !error && <div className="toast toast-success" role="status"><span>✓</span><p>{notice}</p><button onClick={() => setNotice('')} aria-label="Dismiss notice">×</button></div>}
     </main><footer className="footer"><span>UNO<span className="brand-dot">.</span></span><span>Built for friendly rivalries.</span><span>Classic deck · Real-time play</span></footer>

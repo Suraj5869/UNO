@@ -1,0 +1,5 @@
+# Runtime deployment handover
+
+The candidate holds advisory lock 120604 while waiting up to 60 seconds for writer lock 120603. The owner closes admission, drains HTTP/hub/background work, disconnects clients, saves a final checkpoint and releases ownership. A cancelled request is rechecked before release. A drained owner may reacquire only when both locks are available; it reloads the latest checkpoint before reopening admission. A broken writer connection fails closed and requests host shutdown.
+
+Use direct or session-mode PostgreSQL connections, never transaction pooling. Render health check must be /api/health/ready. First deployment from a legacy owner requires a controlled stop before start. No schema migration required. Automatic recovery is possible while the previous container remains alive; if Render terminates it, platform restart/rollback is required. Full two-host active-match recovery and three consecutive real deployments remain acceptance gates. Do not infer zero downtime from these changes.

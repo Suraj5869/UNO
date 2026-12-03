@@ -4,7 +4,7 @@ namespace Uno.Api.Rooms;
 
 public enum BotDifficulty { Easy, Medium, Hard }
 
-public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publisher, ILogger<BotTurnService> logger) : BackgroundService
+public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publisher, ILogger<BotTurnService> logger, RuntimeAdmission? admission = null) : BackgroundService
 {
     private readonly Dictionary<string,(Guid Match,Guid Player,DateTimeOffset Deadline,DateTimeOffset Due)> _scheduled = new();
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -12,6 +12,8 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(300));
         while(await timer.WaitForNextTickAsync(stoppingToken))
         {
+            using var ticket = admission?.TryEnter();
+            if (admission is not null && ticket is null) continue;
             foreach(var code in rooms.GetActiveRoomCodes())
             {
                 try

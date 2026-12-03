@@ -112,6 +112,13 @@ public sealed class UnoGameState : IVariantGameState
 
     public sealed record PlayerCheckpoint(Guid Id,string Name,UnoCard[] Hand);
     public sealed record Checkpoint(Guid MatchId,DateTimeOffset StartedAt,int CardsPlayed,PlayerCheckpoint[] Players,UnoCard[] Draw,UnoCard[] Discard,CardColor Color,int Index,int Direction,GameStatus Status,UnoRuleSet Rules,Guid? AwaitingUno,DateTimeOffset? UnoDeadline,UnoCard? JustDrawn,DateTimeOffset TurnDeadline,int? Offender,bool? Illegal,CardType? PendingType,int PendingAmount, GameVariant Variant = GameVariant.Classic);
+    public void ResumeAfterHandover(TimeSpan downtime)
+    {
+        if (Status != GameStatus.InProgress || downtime <= TimeSpan.Zero) return;
+        TurnDeadlineUtc += downtime;
+        if (UnoCallDeadlineUtc is {} deadline) UnoCallDeadlineUtc = deadline + downtime;
+    }
+
     public Checkpoint ExportCheckpoint() => new(MatchId,StartedAt,CardsPlayed,Players.Select(p=>new PlayerCheckpoint(p.Id,p.Name,p.Hand.ToArray())).ToArray(),DrawPile.ToArray(),DiscardPile.ToArray(),ActiveColor,CurrentPlayerIndex,TurnDirection,Status,RuleSet,PlayerAwaitingUnoCallId,UnoCallDeadlineUtc,JustDrawnCard,TurnDeadlineUtc,WildDrawFourOffenderIndex,WildDrawFourWasIllegal,PendingDrawType,PendingDrawAmount,Variant);
     public static UnoGameState RestoreCheckpoint(Checkpoint c)
     {
