@@ -67,6 +67,7 @@ public static class UnoApi
         // Room state is currently process-local. Use a persistent shared store before
         // scaling the API to multiple instances.
         builder.Services.AddSingleton<RoomStore>();
+        builder.Services.AddSingleton(new RuntimeAdmission(!builder.Environment.IsProduction()));
         builder.Services.AddSignalR(options => { options.AddFilter<UnoHubThrottle>(); options.MaximumReceiveMessageSize = 16 * 1024; options.MaximumParallelInvocationsPerClient = 1; options.EnableDetailedErrors = false; });
         builder.Services.AddSingleton<RoomRealtimePublisher>();
         builder.Services.AddSingleton<RuntimeRecoveryService>();
@@ -169,6 +170,15 @@ public static class UnoApi
         app.UseHttpsRedirection();
         app.UseWebSockets();
         app.UseCors("Frontend");
+        app.Use(async (context, next) =>
+        {
+            // SignalR invocations have their own admission tickets; do not hold
+            // a ticket for the entire lifetime of a WebSocket connection.
+            if (context.Request.Path.StartsWithSegments("/api/health") || context.Request.Path.StartsWithSegments("/hubs/uno-room")) { await next(); return; }
+            using var ticket = context.RequestServices.GetRequiredService<RuntimeAdmission>().TryEnter();
+            if (ticket is null) { context.Response.StatusCode = 503; return; }
+            await next();
+        });
         app.UseAuthentication();
         app.Use(async (context, next) =>
         {
@@ -219,6 +229,7 @@ public static class UnoApi
                 return Results.Json(new { status = "unavailable" }, statusCode: 503);
             }
         });
+        app.MapGet("/api/health/live", () => Results.Ok());
         app.MapGet("/api/health/ready", (RuntimeRecoveryService recovery) =>
             recovery.Healthy ? Results.Ok() : Results.StatusCode(503));
         app.MapControllers();

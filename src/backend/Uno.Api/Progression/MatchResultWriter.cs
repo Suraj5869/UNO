@@ -9,13 +9,15 @@ public sealed record ResultPlayer(Guid PlayerId, Guid? UserId, string DisplayNam
 public sealed record CompletedMatch(Guid Id, Guid RoomId, string Code, int MaximumPlayers, int RuleSet,
     DateTimeOffset StartedAt, DateTimeOffset CompletedAt, int CardsPlayed, ResultPlayer[] Players, string Mode = "rooms", int? Difficulty = null, bool Abandoned = false, GameVariant Variant = GameVariant.Classic);
 
-public sealed class MatchResultWriter(RoomStore rooms, IServiceProvider services, ILogger<MatchResultWriter> logger, IConfiguration configuration) : BackgroundService
+public sealed class MatchResultWriter(RoomStore rooms, IServiceProvider services, ILogger<MatchResultWriter> logger, IConfiguration configuration, RuntimeAdmission? admission = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
+            using var ticket = admission?.TryEnter();
+            if (admission is not null && ticket is null) continue;
             if (services.GetService<NpgsqlDataSource>() is not {} source) continue;
             foreach (var match in rooms.PendingResults())
             {

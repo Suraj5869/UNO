@@ -1,0 +1,5 @@
+# Runtime deployment handover
+
+The candidate holds advisory lock 120604 while waiting up to 60 seconds for writer lock 120603. The existing owner detects the request, closes admission, drains HTTP/hub/background work, writes a final checkpoint, and releases its writer. The candidate restores the checkpoint before opening admission. The old process remains drained and never writes again. Configure Render readiness at /api/health/ready, not /api/health/live.
+
+Use a direct or session-mode PostgreSQL connection, never transaction pooling for session locks. First deployment from a legacy owner requires a controlled stop before start. If a replacement fails after the old owner releases, restart the last known good compatible deployment; automatic rollback/reacquisition is not implemented. Idle SignalR connections are not proactively disconnected; subsequent invocations abort and reconnect. Validate repeated real deployments and active-match recovery before closing the batch. No schema migration is required.

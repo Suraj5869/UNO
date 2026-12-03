@@ -9,6 +9,8 @@ namespace Uno.Api.Rooms;
 // Single API instance only. Checkpoints are private server data.
 public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider services,ILogger<RuntimeRecoveryService> logger) : BackgroundService
 {
+    private RuntimeAdmission? Admission => services.GetService<RuntimeAdmission>();
+    private bool _handedOver;
     private long _lastSuccess;
     private long _generation;
     private bool _checkpointEstablished;
@@ -17,7 +19,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private string? _anchorDigest;
     private long _nextSocialCleanup;
     private RuntimeWriterLease? _writerLease;
-    public bool Healthy => !Volatile.Read(ref _checkpointFault) && Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
+    public bool Healthy => (Admission?.Active ?? true) && !Volatile.Read(ref _checkpointFault) && Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
     private byte[] Key()
@@ -80,7 +82,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 """,cancellationToken:ct));
             if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
             {
-                _writerLease = await RuntimeWriterLease.AcquireAsync(source, ct);
+                _writerLease = await RuntimeWriterLease.AcquireForDeploymentAsync(source, ct);
             }
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
             if(row is not null)
@@ -101,6 +103,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 throw new InvalidOperationException("Production checkpoint missing; restore a trusted backup before startup.");
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
+        Admission?.Activate();
         await base.StartAsync(ct);
         }
         catch
@@ -157,6 +160,17 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         while(await timer.WaitForNextTickAsync(ct))
         {
             try {
+                if (_handedOver) continue;
+                if (_writerLease is not null && await _writerLease.HandoverRequestedAsync(ct))
+                {
+                    logger.LogInformation("Deployment handover requested; draining runtime operations");
+                    if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct);
+                    await Save(ct);
+                    _handedOver = true;
+                    await ReleaseLease();
+                    logger.LogInformation("Runtime writer released for replacement");
+                    continue;
+                }
                 rooms.CleanupEmptyRooms(); await Save(ct);
                 if (Source is {} source && Environment.TickCount64 >= _nextSocialCleanup)
                 {
@@ -173,7 +187,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 
     public override async Task StopAsync(CancellationToken ct)
     {
-        try { await base.StopAsync(ct); if (!Volatile.Read(ref _checkpointFault)) await Save(ct); }
+        try { if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct); await base.StopAsync(ct); if (!_handedOver && !Volatile.Read(ref _checkpointFault)) await Save(ct); }
         finally { await ReleaseLease(); }
     }
 

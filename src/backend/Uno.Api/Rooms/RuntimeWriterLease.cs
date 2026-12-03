@@ -27,6 +27,37 @@ public sealed class RuntimeWriterLease : IAsyncDisposable
         }
     }
 
+    // A contender holds the separate request lock until it acquires the writer.
+    public static async Task<RuntimeWriterLease> AcquireForDeploymentAsync(NpgsqlDataSource source, CancellationToken ct)
+    {
+        var connection = await source.OpenConnectionAsync(ct);
+        try
+        {
+            if (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120604)", cancellationToken: ct)))
+                throw new InvalidOperationException("Another deployment handover is in progress.");
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(60));
+            while (!await connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120603)", cancellationToken: deadline.Token)))
+                await Task.Delay(500, deadline.Token);
+            await connection.ExecuteAsync(new CommandDefinition("select pg_advisory_unlock(120604)", cancellationToken: ct));
+            return new RuntimeWriterLease(connection);
+        }
+        catch
+        {
+            // Explicitly clear any session locks before returning a pooled connection.
+            try { if (connection.State == System.Data.ConnectionState.Open) await connection.ExecuteAsync("select pg_advisory_unlock_all()"); }
+            finally { await connection.DisposeAsync(); }
+            throw;
+        }
+    }
+
+    public async Task<bool> HandoverRequestedAsync(CancellationToken ct)
+    {
+        if (!await Connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120604)", cancellationToken: ct))) return true;
+        await Connection.ExecuteAsync(new CommandDefinition("select pg_advisory_unlock(120604)", cancellationToken: ct));
+        return false;
+    }
+
     public async ValueTask DisposeAsync()
     {
         var connection = Interlocked.Exchange(ref _connection, null);

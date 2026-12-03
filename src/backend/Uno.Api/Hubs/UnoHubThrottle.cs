@@ -48,6 +48,9 @@ public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
 
     public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext context, Func<HubInvocationContext, ValueTask<object?>> next)
     {
+        var admission = context.ServiceProvider.GetService<Rooms.RuntimeAdmission>();
+        using var ticket = admission?.TryEnter();
+        if (admission is not null && ticket is null) { context.Context.Abort(); throw new HubException("Server deployment in progress. Reconnect shortly."); }
         var ip = context.Context.GetHttpContext()?.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var now = Environment.TickCount64;
         var ipAdmission = IpBuckets.Acquire(ip,now);
@@ -75,7 +78,9 @@ public sealed class UnoHubThrottle(Rooms.RoomStore rooms) : IHubFilter
     }
     public async Task OnDisconnectedAsync(HubLifetimeContext context, Exception? exception, Func<HubLifetimeContext, Exception?, Task> next)
     {
-        try { await next(context, exception); }
+        var admission = context.ServiceProvider.GetService<Rooms.RuntimeAdmission>();
+        using var ticket = admission?.TryEnter();
+        try { if (admission is null || ticket is not null) await next(context, exception); }
         finally
         {
             if (context.Context.Items.Remove(LimiterKey, out var value) && value is IDisposable disposable)
