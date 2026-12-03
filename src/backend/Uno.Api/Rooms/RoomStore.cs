@@ -13,6 +13,35 @@ namespace Uno.Api.Rooms;
 public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, TimeProvider? clock = null)
 {
     private readonly object _sync = new();
+    private DateTimeOffset? _drainUntil;
+    private Guid? _drainId;
+    public sealed record DeploymentStatus(bool Draining, int ActiveMatches, DateTimeOffset? Deadline, Guid? Id);
+    public DeploymentStatus GetDeploymentStatus()
+    {
+        lock (_sync)
+        {
+            if (_drainUntil is {} deadline && Now >= deadline.AddMinutes(5)) { _drainUntil = null; _drainId = null; }
+            return new(_drainUntil.HasValue, _roomsByCode.Values.Count(r => r.Game?.Status == GameStatus.InProgress), _drainUntil, _drainId);
+        }
+    }
+    public DeploymentStatus BeginDeployment(Guid id, int minutes)
+    {
+        lock (_sync)
+        {
+            var current = GetDeploymentStatus();
+            if (current.Draining && current.Id != id) throw new InvalidOperationException("Another deployment is draining.");
+            if (!current.Draining) { _drainId = id; _drainUntil = Now.AddMinutes(minutes); }
+            return GetDeploymentStatus();
+        }
+    }
+    public void CancelDeployment(Guid id)
+    {
+        lock (_sync) { if (_drainId == id) { _drainId = null; _drainUntil = null; } }
+    }
+    private void RequireNewMatchAdmission()
+    {
+        if (GetDeploymentStatus().Draining) throw new InvalidOperationException("Server update in progress. New matches will be available shortly.");
+    }
     private readonly Dictionary<Guid, DateTimeOffset> _credentialExpiry = new();
     private DateTimeOffset Now => (clock ?? TimeProvider.System).GetUtcNow();
     private bool CredentialActive(Guid seat) => _credentialExpiry.TryGetValue(seat, out var expiry) && expiry > Now;
@@ -153,6 +182,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (_matchmakingRooms.Contains(room.Code)) throw new InvalidOperationException("Bots are not allowed in public queues.");
             if (AuthorizeParticipant(code,token)!=room.CreatorPlayerId) throw new UnauthorizedAccessException("Only the host can add bots.");
@@ -208,6 +238,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
             throw new ArgumentException("Choose 2–10 players and a valid rule set.");
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             if (userId.HasValue && _roomsByCode.Values.Any(room =>
                 _matchmakingRooms.Contains(room.Code) && room.Players.Any(p => _accounts.GetValueOrDefault(p.Id) == userId.Value)))
                 throw new InvalidOperationException("Your account is already searching for a match.");
@@ -267,6 +298,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
 
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             if (_roomsByCode.Count >= 500) throw new InvalidOperationException("Room capacity reached. Try again later.");
             if (userId.HasValue && _accounts.Values.Count(id => id == userId.Value) >= 3) throw new InvalidOperationException("Too many active rooms.");
             if (_roomsByCode.ContainsKey(room.Code))
@@ -298,6 +330,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
 
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (_matchmakingRooms.Contains(room.Code) && !publicQueue) throw new InvalidOperationException("Join public matches through matchmaking.");
             if (userId.HasValue && room.Players.Any(p => _accounts.GetValueOrDefault(p.Id) == userId.Value))
@@ -323,6 +356,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (string.IsNullOrWhiteSpace(accessToken) ||
                 !_tokensByRoomCode[room.Code].TryGetValue(accessToken, out var playerId) || !CredentialActive(playerId))
@@ -370,6 +404,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     {
         lock (_sync)
         {
+            RequireNewMatchAdmission();
             var room = GetByCodeUnsafe(code);
             if (string.IsNullOrWhiteSpace(accessToken) ||
                 !_tokensByRoomCode[room.Code].TryGetValue(accessToken, out var playerId) || !CredentialActive(playerId))

@@ -16,6 +16,15 @@ UnoApi.Build(args).Run();
 
 public static class UnoApi
 {
+    private static bool DeploymentAuthorized(HttpContext context, IConfiguration config)
+    {
+        var secret = config["Deployment:ControlKey"];
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32) return false;
+        var supplied = context.Request.Headers["X-Deployment-Key"].ToString();
+        return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(
+            System.Text.Encoding.UTF8.GetBytes(secret), System.Text.Encoding.UTF8.GetBytes(supplied));
+    }
+
     public static WebApplication Build(string[] args, Action<IServiceCollection>? configureServices = null, bool browserTestHost = false)
     {
         var builder = WebApplication.CreateBuilder(args);
@@ -228,6 +237,24 @@ public static class UnoApi
             {
                 return Results.Json(new { status = "unavailable" }, statusCode: 503);
             }
+        });
+        app.MapGet("/api/health/deployment", (RoomStore rooms) =>
+        {
+            var status = rooms.GetDeploymentStatus();
+            return Results.Ok(new { status.Draining, status.ActiveMatches, status.Deadline });
+        });
+        app.MapPost("/api/health/deployment/{id:guid}", (Guid id, HttpContext context, RoomStore rooms, RuntimeAdmission admission, IConfiguration config) =>
+        {
+            if (!DeploymentAuthorized(context, config)) return Results.Unauthorized();
+            if (!admission.Active) return Results.StatusCode(503);
+            try { return Results.Ok(rooms.BeginDeployment(id, Math.Clamp(config.GetValue("Deployment:MatchDrainTimeoutMinutes", 30), 0, 30))); }
+            catch (InvalidOperationException) { return Results.Conflict(); }
+        });
+        app.MapDelete("/api/health/deployment/{id:guid}", (Guid id, HttpContext context, RoomStore rooms, IConfiguration config) =>
+        {
+            if (!DeploymentAuthorized(context, config)) return Results.Unauthorized();
+            rooms.CancelDeployment(id);
+            return Results.NoContent();
         });
         app.MapGet("/api/health/live", () => Results.Ok());
         app.MapGet("/api/health/ready", (RuntimeRecoveryService recovery) =>

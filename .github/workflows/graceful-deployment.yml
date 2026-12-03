@@ -1,0 +1,46 @@
+name: Graceful Render deployment
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: uno-production-deployment
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    environment: production
+    env:
+      API: https://uno-api-zxyg.onrender.com
+      CONTROL_KEY: ${{ secrets.UNO_DEPLOYMENT_CONTROL_KEY }}
+      DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+    steps:
+      - name: Drain matches and trigger deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CONTROL_KEY" && test -n "$DEPLOY_HOOK"
+          id=$(cat /proc/sys/kernel/random/uuid)
+          triggered=0
+          cleanup() {
+            if [ "$triggered" = 0 ]; then
+              curl -fsS --max-time 10 -X DELETE -H "X-Deployment-Key: $CONTROL_KEY" "$API/api/health/deployment/$id" >/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT TERM
+          status=$(curl -fsS --max-time 20 -X POST -H "X-Deployment-Key: $CONTROL_KEY" "$API/api/health/deployment/$id")
+          deadline=$(date -d "$(jq -r .deadline <<<"$status")" +%s)
+          while true; do
+            status=$(curl -fsS --max-time 20 "$API/api/health/deployment")
+            test "$(jq -r .draining <<<"$status")" = true
+            count=$(jq -r .activeMatches <<<"$status")
+            echo "Active matches: $count"
+            if [ "$count" = 0 ] || [ "$(date +%s)" -ge "$deadline" ]; then break; fi
+            sleep 10
+          done
+          curl -fsS --max-time 30 -X POST "$DEPLOY_HOOK" >/dev/null
+          triggered=1
+          echo "Render deployment requested; verify deployed commit and readiness in Render."
