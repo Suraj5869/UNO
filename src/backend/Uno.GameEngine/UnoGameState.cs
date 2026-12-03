@@ -1,6 +1,6 @@
 namespace Uno.GameEngine;
 
-public sealed class UnoGameState
+public sealed class UnoGameState : IVariantGameState
 {
     public const int TurnDuration = 30;
     private readonly List<UnoPlayer> _players;

@@ -1,6 +1,6 @@
 ﻿namespace Uno.GameEngine;
 
-public sealed record UnoCard
+public sealed record UnoCard : IVariantCard
 {
     public UnoCard(
         CardColor color,
@@ -44,6 +44,9 @@ public sealed record UnoCard
         Type = type;
         Number = number;
     }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public GameVariant Variant => GameVariant.Classic;
 
     public CardColor Color { get; }
 

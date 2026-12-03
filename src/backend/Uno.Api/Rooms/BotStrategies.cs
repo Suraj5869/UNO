@@ -27,8 +27,7 @@ public sealed class ClassicBotStrategy : IBotStrategy
             (!game.CanPassAfterDraw || c==game.JustDrawnCardForCurrentPlayer) &&
             (game.PendingDrawAmount>0
                 ? game.RuleSet==UnoRuleSet.House && c.Type==game.PendingDrawType
-                : c.Type is CardType.Wild or CardType.WildDrawFour || c.Color==game.ActiveColor ||
-                  (c.Type==game.TopDiscard.Type && (c.Type!=CardType.Number || c.Number==game.TopDiscard.Number))) &&
+                : ClassicRules.IsPlayable(c, game.TopDiscard, game.ActiveColor)) &&
             (c.Type!=CardType.WildDrawFour || !hand.Any(h=>h.Color==game.ActiveColor && h.Type is not (CardType.Wild or CardType.WildDrawFour)))).ToArray();
         if(game.IsWildDrawFourChallengePending && game.RuleSet!=UnoRuleSet.House) legal=[];
         return legal;

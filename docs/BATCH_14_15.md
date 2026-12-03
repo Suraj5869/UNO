@@ -1,7 +1,15 @@
-# Batch 14/15 — initial foundation
+# Batch 14/15 release gates
 
-Classic remains the only enabled variant. API requests default to Classic; unsupported variants fail closed. Room/game checkpoints retain a default for legacy payloads. Match persistence and matchmaking carry the variant. Engine calls resolve through a common interface. No new game rules are enabled.
+Classic remains the only enabled variant. The common typed engine, card and state contracts allow variant-owned models without changing Classic checkpoint JSON. Classic matching rules are shared by engine and bot policy. Future variants must supply their own concrete models, action semantics, snapshot mapping and checkpoint codec before activation.
 
-Production smoke runs daily at 03:30 UTC with isolated gameplay enabled. Verified-account coverage requires dedicated repository secrets. Push smoke remains scoped to test changes; deployment-aware triggering is a follow-up to avoid testing stale deployments.
+## Production acceptance
+- Require backend, web, e2e and security checks on the exact PR head.
+- Enable main branch protection in GitHub Settings > Branches (require CI checks and prevent force pushes).
+- Merge only after CI succeeds; confirm Render and Vercel deployed the merge SHA.
+- Run Production Smoke Tests on main with gameplay enabled and dedicated verified-account secrets. Inspect skipped tests; verified-account coverage is mandatory.
+- Run the optional load_probe input: 20 read-only requests, four concurrent, five waves, 100% HTTP 200 and p95 below 10 seconds. This is a bounded readiness probe, not a full gameplay stress test.
+- Confirm scheduled production smoke results and configure failure notifications. Check Render logs and database health.
+- Perform larger multiplayer stress testing in an isolated staging environment before claiming capacity.
+- Tag the verified main SHA as the stable Classic release after acceptance.
 
-Release gates: CI and security green, manual production gameplay run with credentials, branch protection, load testing, cleanup and lease regression tests, monitoring and stable release tag. Native mobile and variant-specific bot policies, UI and card/state models remain follow-up work. Do not merge until CI is green.
+Do not enable Flip or No Mercy until their dedicated implementation and tests pass.

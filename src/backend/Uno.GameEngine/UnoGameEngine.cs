@@ -65,14 +65,14 @@ public sealed class UnoGameEngine : IUnoGameEngine
         {
             // Stacking is a House Rules exception to normal color matching.
         }
-        else if (!IsPlayable(card, game.TopDiscard, game.ActiveColor))
+        else if (!ClassicRules.IsPlayable(card, game.TopDiscard, game.ActiveColor))
         {
             throw new InvalidOperationException(
                 "The selected card does not match the active color or top card.");
         }
 
         var isWild = card.Type is CardType.Wild or CardType.WildDrawFour;
-        if (isWild && !IsPlayableColor(chosenColor))
+        if (isWild && !ClassicRules.IsPlayableColor(chosenColor))
         {
             throw new ArgumentException(
                 "A wild card requires Red, Yellow, Green, or Blue as its chosen color.",
@@ -251,7 +251,7 @@ public sealed class UnoGameEngine : IUnoGameEngine
         }
 
         var card = drawnCards[0];
-        if (IsPlayable(card, game.TopDiscard, game.ActiveColor))
+        if (ClassicRules.IsPlayable(card, game.TopDiscard, game.ActiveColor))
         {
             game.JustDrawnCard = card;
         }
@@ -435,28 +435,6 @@ public sealed class UnoGameEngine : IUnoGameEngine
         game.UnoCallDeadlineUtc = null;
         DrawCards(game, 2, targetIndex);
     }
-
-    private static bool IsPlayable(
-        UnoCard card,
-        UnoCard topDiscard,
-        CardColor activeColor)
-    {
-        if (card.Type is CardType.Wild or CardType.WildDrawFour)
-        {
-            return true;
-        }
-
-        return card.Color == activeColor ||
-               (card.Type == CardType.Number &&
-                topDiscard.Type == CardType.Number &&
-                card.Number == topDiscard.Number) ||
-               (card.Type != CardType.Number &&
-                card.Type == topDiscard.Type);
-    }
-
-    private static bool IsPlayableColor(CardColor color) =>
-        color is CardColor.Red or CardColor.Yellow
-            or CardColor.Green or CardColor.Blue;
 
     private static void EnsureGameInProgress(UnoGameState game)
     {
