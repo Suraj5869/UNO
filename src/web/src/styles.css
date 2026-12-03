@@ -584,3 +584,11 @@ body:has(.game-layout) .batch4-board .top-card[class*="selected-wild-color-"]{ou
 
 /* Dedicated play-mode setup uses the same visual language as private rooms. */
 .dashboard-modes>.dashboard-tile{width:100%;box-sizing:border-box;min-width:0;height:100%;min-height:230px}.play-setup-fields{display:grid;gap:18px;min-width:0}.play-setup-fields label{display:grid;gap:8px;font-weight:600;min-width:0}.play-setup-fields select{width:100%;box-sizing:border-box;min-height:48px;padding:10px 14px;border:1px solid #7779cf;border-radius:12px;background:#16194e;color:white;font:inherit}.play-setup-fields .bot-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.play-setup-fields select:focus-visible{outline:2px solid #ffca27;outline-offset:2px}@media(max-width:760px){.dashboard-modes>.dashboard-tile{min-height:110px;height:auto}}@media(max-width:360px){.play-setup-fields .bot-settings{grid-template-columns:1fr}}
+
+/* Seat-local UNO feedback: no backdrop or interaction interception. */
+.uno-seat-bubble{position:absolute;bottom:calc(100% + 4px);left:50%;transform:translateX(-50%);z-index:20;white-space:nowrap;pointer-events:none;background:#ffda55;color:#251900;border:1px solid #fff0a0;border-radius:12px;padding:4px 9px;font-weight:900;font-style:italic;font-size:clamp(11px,2vw,16px);box-shadow:0 3px 12px #0005;animation:uno-seat-pop .2s ease-out both}
+.uno-seat-bubble::after{content:"";position:absolute;top:100%;left:50%;transform:translateX(-50%);border:5px solid transparent;border-top-color:#ffda55}
+@keyframes uno-seat-pop{from{opacity:0;transform:translate(-50%,5px) scale(.8)}to{opacity:1;transform:translate(-50%,0) scale(1)}}
+@media(prefers-reduced-motion:reduce){.uno-seat-bubble{animation:none}}
+.feedback-motion-off .uno-seat-bubble{animation:none}
+.turn-ring-progress{transition:stroke-dashoffset .15s linear,stroke .2s ease,opacity .2s ease}
