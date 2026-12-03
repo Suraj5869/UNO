@@ -2,13 +2,29 @@ namespace Uno.GameEngine;
 
 public enum GameVariant { Classic = 0, Flip = 1, NoMercy = 2 }
 
+public interface IGameVariantDefinition
+{
+    GameVariant Variant { get; }
+    IUnoGameEngine CreateEngine(Random? random);
+    UnoGameState CreateState(IReadOnlyList<string> names, Random? random, UnoRuleSet rules);
+}
+
+public sealed class ClassicVariantDefinition : IGameVariantDefinition
+{
+    public GameVariant Variant => GameVariant.Classic;
+    public IUnoGameEngine CreateEngine(Random? random) => new UnoGameEngine(random);
+    public UnoGameState CreateState(IReadOnlyList<string> names, Random? random, UnoRuleSet rules) => UnoGameFactory.CreateGame(names, random, rules);
+}
+
 public static class GameVariants
 {
-    public static void RequireAvailable(GameVariant variant)
+    public static IGameVariantDefinition Definition(GameVariant variant) => variant switch
     {
-        if (variant != GameVariant.Classic)
-            throw new ArgumentOutOfRangeException(nameof(variant), "This game variant is not available yet.");
-    }
+        GameVariant.Classic => new ClassicVariantDefinition(),
+        _ => throw new ArgumentOutOfRangeException(nameof(variant), "This game variant is not available yet.")
+    };
+
+    public static void RequireAvailable(GameVariant variant) => _ = Definition(variant);
 
     public static string StorageName(GameVariant variant) => variant switch
     {
@@ -20,13 +36,11 @@ public static class GameVariants
 
     public static IUnoGameEngine Resolve(GameVariant variant, Random? random = null)
     {
-        RequireAvailable(variant);
-        return new UnoGameEngine(random);
+        return Definition(variant).CreateEngine(random);
     }
 
     public static UnoGameState Create(GameVariant variant, IReadOnlyList<string> names, Random? random, UnoRuleSet rules)
     {
-        RequireAvailable(variant);
-        return UnoGameFactory.CreateGame(names, random, rules);
+        return Definition(variant).CreateState(names, random, rules);
     }
 }
