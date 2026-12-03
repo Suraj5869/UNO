@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Uno.Api.Controllers;
 using Uno.Api.Hubs;
 
+[Collection("Runtime writer lease")]
 public sealed class FinalSecurityTests
 {
     [Theory]
