@@ -23,6 +23,9 @@ async function joinRoom(player: TestPlayer, roomCode: string) {
 
 for (const capacity of [2, 4, 5, 6, 10]) {
   test(`a full ${capacity}-seat table fits both viewports, rejects another join and handles departure`, async ({ browser }) => {
+    // Eleven isolated contexts plus two viewport checks can exceed the default
+    // budget on shared CI runners. Keep all assertions and per-action limits.
+    if (capacity === 10) test.setTimeout(360_000);
     const players: TestPlayer[] = [];
 
     try {
@@ -48,6 +51,8 @@ for (const capacity of [2, 4, 5, 6, 10]) {
       players.push(extraPlayer);
       await submitRoomJoin(extraPlayer.page, extraPlayer.name, roomCode!);
       await expect(extraPlayer.page.getByRole('alert')).toContainText(/full/i);
+      await extraPlayer.context.close();
+      players.pop();
 
       await host.page.getByRole('button', { name: /Start game/ }).click();
 

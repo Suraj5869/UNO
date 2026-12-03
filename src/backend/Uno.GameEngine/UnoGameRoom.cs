@@ -13,7 +13,7 @@ public sealed class UnoGameRoom
     public UnoGameRoom(
         string creatorDisplayName,
         int maximumPlayers = UnoGameFactory.MaximumPlayers,
-        UnoRuleSet ruleSet = UnoRuleSet.Official)
+        UnoRuleSet ruleSet = UnoRuleSet.Official, GameVariant variant = GameVariant.Classic)
     {
         if (string.IsNullOrWhiteSpace(creatorDisplayName) || creatorDisplayName.Trim().Length > 24)
         {
@@ -37,6 +37,8 @@ public sealed class UnoGameRoom
                 "Select either Official or House rules.");
         }
 
+        GameVariants.RequireAvailable(variant);
+        Variant = variant;
         Id = Guid.NewGuid();
         Code = GenerateRoomCode();
         MaximumPlayers = maximumPlayers;
@@ -45,6 +47,7 @@ public sealed class UnoGameRoom
         CreatorPlayerId = AddPlayer(creatorDisplayName, isCreator: true).Id;
     }
 
+    public GameVariant Variant { get; }
     public Guid Id { get; private set; }
 
     /// <summary>Short code that can be shared to join this room.</summary>
@@ -81,7 +84,7 @@ public sealed class UnoGameRoom
         if (player is null) return false;
 
         if (Game is { Status: GameStatus.InProgress } game && player.GamePlayerId is { } gamePlayerId)
-            new UnoGameEngine().RemovePlayer(game, gamePlayerId);
+            GameVariants.Resolve(game.Variant).RemovePlayer(game, gamePlayerId);
 
         _players.Remove(player);
 
@@ -165,7 +168,7 @@ public sealed class UnoGameRoom
                 $"At least {UnoGameFactory.MinimumPlayers} players are required to start.");
         }
 
-        var game = UnoGameFactory.CreateGame(
+        var game = GameVariants.Create(Variant,
             _players.Select(player => player.DisplayName).ToArray(),
             random,
             RuleSet);
@@ -181,11 +184,11 @@ public sealed class UnoGameRoom
     }
 
     public sealed record SeatCheckpoint(Guid Id,string Name,bool Creator,Guid? GamePlayerId);
-    public sealed record Checkpoint(Guid Id,string Code,Guid Creator,int Capacity,UnoRuleSet Rules,UnoRoomStatus Status,SeatCheckpoint[] Seats,UnoGameState.Checkpoint? Game);
-    public Checkpoint ExportCheckpoint() => new(Id,Code,CreatorPlayerId,MaximumPlayers,RuleSet,Status,_players.Select(p=>new SeatCheckpoint(p.Id,p.DisplayName,p.IsCreator,p.GamePlayerId)).ToArray(),Game?.ExportCheckpoint());
+    public sealed record Checkpoint(Guid Id,string Code,Guid Creator,int Capacity,UnoRuleSet Rules,UnoRoomStatus Status,SeatCheckpoint[] Seats,UnoGameState.Checkpoint? Game, GameVariant Variant = GameVariant.Classic);
+    public Checkpoint ExportCheckpoint() => new(Id,Code,CreatorPlayerId,MaximumPlayers,RuleSet,Status,_players.Select(p=>new SeatCheckpoint(p.Id,p.DisplayName,p.IsCreator,p.GamePlayerId)).ToArray(),Game?.ExportCheckpoint(),Variant);
     public static UnoGameRoom RestoreCheckpoint(Checkpoint c)
     {
-        var room=new UnoGameRoom("Recovery",c.Capacity,c.Rules) { Id=c.Id,Code=c.Code,CreatorPlayerId=c.Creator,Status=c.Status,Game=c.Game is null?null:UnoGameState.RestoreCheckpoint(c.Game) };
+        var room=new UnoGameRoom("Recovery",c.Capacity,c.Rules,c.Variant) { Id=c.Id,Code=c.Code,CreatorPlayerId=c.Creator,Status=c.Status,Game=c.Game is null?null:UnoGameState.RestoreCheckpoint(c.Game) };
         room._players.Clear();
         foreach(var p in c.Seats) room._players.Add(new UnoRoomPlayer(p.Id,p.Name,p.Creator){GamePlayerId=p.GamePlayerId});
         return room;

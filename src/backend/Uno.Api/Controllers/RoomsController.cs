@@ -43,14 +43,14 @@ public sealed class RoomsController(RoomStore roomStore, RoomRealtimePublisher p
         }
     }
 
-    public sealed record PracticeRequest(string DisplayName,int BotCount,BotDifficulty Difficulty,UnoRuleSet RuleSet);
+    public sealed record PracticeRequest(string DisplayName,int BotCount,BotDifficulty Difficulty,UnoRuleSet RuleSet,GameVariant Variant = GameVariant.Classic);
     public sealed record AddBotsRequest(string AccessToken,int BotCount,BotDifficulty Difficulty);
 
     [HttpPost("practice")]
     public ActionResult<RoomAccessResponse> Practice(PracticeRequest request)
     {
         try {
-            var access=roomStore.CreatePractice(request.DisplayName,request.BotCount,request.Difficulty,request.RuleSet,AccountId);
+            var access=roomStore.CreatePractice(request.DisplayName,request.BotCount,request.Difficulty,request.RuleSet,AccountId,request.Variant);
             roomStore.BindSession(access.PlayerId, SessionId);
             return Ok(new RoomAccessResponse(roomStore.ExecuteLocked(access.Room.Code,RoomResponse.From),access.PlayerId,access.AccessToken));
         } catch(ArgumentException ex) { return BadRequest(Problem("Invalid practice settings",ex.Message,400)); }
@@ -71,14 +71,14 @@ public sealed class RoomsController(RoomStore roomStore, RoomRealtimePublisher p
         catch(InvalidOperationException ex) { return Conflict(Problem("Cannot add bots",ex.Message,409)); }
     }
 
-    public sealed record MatchmakingRequest(string DisplayName, int MaximumPlayers = 2, UnoRuleSet RuleSet = UnoRuleSet.Official);
+    public sealed record MatchmakingRequest(string DisplayName, int MaximumPlayers = 2, UnoRuleSet RuleSet = UnoRuleSet.Official,GameVariant Variant = GameVariant.Classic);
 
     [HttpPost("matchmaking")]
     public async Task<ActionResult<RoomAccessResponse>> FindMatch(MatchmakingRequest request)
     {
         try
         {
-            var access = roomStore.FindMatch(request.DisplayName, AccountId, request.MaximumPlayers, request.RuleSet);
+            var access = roomStore.FindMatch(request.DisplayName, AccountId, request.MaximumPlayers, request.RuleSet, request.Variant);
             roomStore.BindSession(access.PlayerId, SessionId);
             var response = roomStore.ExecuteLocked(access.Room.Code, RoomResponse.From);
             await publisher.PublishRoomAsync(access.Room.Code);

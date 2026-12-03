@@ -6,6 +6,12 @@ on:
         description: 'Run isolated live gameplay and optional verified-account checks'
         type: boolean
         default: false
+      load_probe:
+        description: 'Run bounded read-only production readiness probe'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '30 3 * * *'
   push:
     branches: [main]
     paths:
@@ -35,7 +41,8 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test --config=playwright.production.config.ts
         env:
-          UNO_PRODUCTION_GAMEPLAY: ${{ inputs.gameplay && '1' || '0' }}
+          UNO_PRODUCTION_LOAD_PROBE: ${{ inputs.load_probe && '1' || '0' }}
+          UNO_PRODUCTION_GAMEPLAY: ${{ (inputs.gameplay || github.event_name == 'schedule') && '1' || '0' }}
           UNO_SMOKE_IDENTIFIER: ${{ secrets.UNO_SMOKE_IDENTIFIER }}
           UNO_SMOKE_PASSWORD: ${{ secrets.UNO_SMOKE_PASSWORD }}
       - uses: actions/upload-artifact@v4

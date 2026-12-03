@@ -16,7 +16,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     private CheckpointAnchor? _anchor;
     private string? _anchorDigest;
     private long _nextSocialCleanup;
-    private NpgsqlConnection? _writerLease;
+    private RuntimeWriterLease? _writerLease;
     public bool Healthy => !Volatile.Read(ref _checkpointFault) && Interlocked.Read(ref _lastSuccess) is var last && last != 0 &&
         Environment.TickCount64 - last < 15000;
     private NpgsqlDataSource? Source => services.GetService<NpgsqlDataSource>();
@@ -80,13 +80,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 """,cancellationToken:ct));
             if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
             {
-                _writerLease = await source.OpenConnectionAsync(ct);
-                if (!await _writerLease.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120603)", cancellationToken:ct)))
-                {
-                    await _writerLease.DisposeAsync();
-                    _writerLease = null;
-                    throw new InvalidOperationException("Another runtime checkpoint writer is active.");
-                }
+                _writerLease = await RuntimeWriterLease.AcquireAsync(source, ct);
             }
             var row=await db.QuerySingleOrDefaultAsync<CheckpointRow>(new CommandDefinition("select state::text as Json,generation from uno.runtime_checkpoint where id=1",cancellationToken:ct));
             if(row is not null)
@@ -123,7 +117,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         var generation=checked(_generation+1);
         var json=Encrypt(rooms.ExportRuntime(),generation);
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
-        var db = _writerLease ?? owned!;
+        var db = _writerLease?.Connection ?? owned!;
         int affected;
         try
         {
@@ -188,8 +182,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         if (_writerLease is {} lease)
         {
             _writerLease = null;
-            try { if (lease.State == System.Data.ConnectionState.Open) await lease.ExecuteAsync("select pg_advisory_unlock(120603)"); }
-            finally { await lease.DisposeAsync(); }
+            await lease.DisposeAsync();
         }
     }
 }

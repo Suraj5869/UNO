@@ -1,4 +1,5 @@
 using Dapper;
+using Uno.GameEngine;
 using Npgsql;
 using Uno.Api.Rooms;
 
@@ -6,7 +7,7 @@ namespace Uno.Api.Progression;
 
 public sealed record ResultPlayer(Guid PlayerId, Guid? UserId, string DisplayName, bool Won, bool Abandoned = false, bool Participated = true);
 public sealed record CompletedMatch(Guid Id, Guid RoomId, string Code, int MaximumPlayers, int RuleSet,
-    DateTimeOffset StartedAt, DateTimeOffset CompletedAt, int CardsPlayed, ResultPlayer[] Players, string Mode = "rooms", int? Difficulty = null, bool Abandoned = false);
+    DateTimeOffset StartedAt, DateTimeOffset CompletedAt, int CardsPlayed, ResultPlayer[] Players, string Mode = "rooms", int? Difficulty = null, bool Abandoned = false, GameVariant Variant = GameVariant.Classic);
 
 public sealed class MatchResultWriter(RoomStore rooms, IServiceProvider services, ILogger<MatchResultWriter> logger, IConfiguration configuration) : BackgroundService
 {
@@ -37,9 +38,9 @@ public sealed class MatchResultWriter(RoomStore rooms, IServiceProvider services
             """, match);
         var inserted = await Run("""
             insert into uno.matches(id,room_id,variant,rule_set,status,started_at,completed_at,match_mode,bot_difficulty)
-            values (@Id,@RoomId,'classic',@RuleSet,'completed',@StartedAt,@CompletedAt,@Mode,@Difficulty)
+            values (@Id,@RoomId,@Variant,@RuleSet,'completed',@StartedAt,@CompletedAt,@Mode,@Difficulty)
             on conflict(id) do nothing
-            """, match);
+            """, new { match.Id, match.RoomId, Variant = GameVariants.StorageName(match.Variant), match.RuleSet, match.StartedAt, match.CompletedAt, match.Mode, match.Difficulty });
         if (inserted == 0) { await tx.CommitAsync(ct); return; }
         foreach (var player in match.Players.OrderBy(p => p.UserId))
         {

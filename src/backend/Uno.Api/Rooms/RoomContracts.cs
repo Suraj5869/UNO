@@ -5,7 +5,7 @@ namespace Uno.Api.Rooms;
 public sealed record CreateRoomRequest(
     string CreatorDisplayName,
     int MaximumPlayers = UnoGameFactory.MaximumPlayers,
-    UnoRuleSet RuleSet = UnoRuleSet.Official);
+    UnoRuleSet RuleSet = UnoRuleSet.Official, GameVariant Variant = GameVariant.Classic);
 
 public sealed record JoinRoomRequest(string DisplayName);
 
@@ -28,6 +28,7 @@ public sealed record RoomResponse(
     IReadOnlyList<RoomPlayerResponse> Players,
     GameStatus? GameStatus)
 {
+    public GameVariant Variant { get; init; }
     public long SnapshotSequence { get; init; }
 
     public static RoomResponse From(UnoGameRoom room) =>
@@ -42,7 +43,7 @@ public sealed record RoomResponse(
                 player.DisplayName,
                 player.IsCreator,
                 player.GamePlayerId)).ToArray(),
-            room.Game?.Status) { SnapshotSequence = SnapshotOrder.Next() };
+            room.Game?.Status) { SnapshotSequence = SnapshotOrder.Next(), Variant = room.Variant };
 }
 
 /// <summary>
