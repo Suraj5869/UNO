@@ -34,6 +34,10 @@ async function messageFor(response: Response) {
 }
 
 export default function App() {
+  return <AuthGate>{(player, logout, updateProfile) => <GameApp key={player?.userId ?? 'guest'} player={player} logout={logout} updateProfile={updateProfile}/>}</AuthGate>;
+}
+
+function GameApp({ player, logout, updateProfile }: { player: Profile | null; logout: () => Promise<void>; updateProfile: (p: Profile) => void }) {
   const [deploymentDraining, setDeploymentDraining] = useState(false);
   useEffect(() => {
     let active = true;
@@ -50,10 +54,7 @@ export default function App() {
     const timer = window.setInterval(poll, 10000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
-  return <AuthGate>{(player, logout, updateProfile) => <GameApp key={player?.userId ?? 'guest'} player={player} logout={logout} updateProfile={updateProfile}/>}</AuthGate>;
-}
-
-function GameApp({ player, logout, updateProfile }: { player: Profile | null; logout: () => Promise<void>; updateProfile: (p: Profile) => void }) {
+  const [reconnecting, setReconnecting] = useState(false);
   const [botCount,setBotCount]=useState(1);
   const [botDifficulty,setBotDifficulty]=useState(1);
   const [name, setName] = useState(player?.displayName ?? '');
@@ -195,7 +196,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
     if (!access) return;
     let active = true;
     lastActionSequence.current = 0;
-    const connection = new HubConnectionBuilder().withUrl(HUB, { accessTokenFactory: accountAccessToken }).withAutomaticReconnect().configureLogging(LogLevel.Warning).build();
+    const connection = new HubConnectionBuilder().withUrl(HUB, { accessTokenFactory: accountAccessToken }).withAutomaticReconnect({ nextRetryDelayInMilliseconds: context => context.elapsedMilliseconds < 120000 ? 2000 : null }).configureLogging(LogLevel.Warning).build();
     connection.on('RoomUpdated', (value: Room) => {
       if (!active || completedGameRef.current) return;
       if (!acceptRoom(value)) return;
@@ -221,23 +222,46 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
       setUnoAnimationKey(key => key + 1);
       window.setTimeout(() => setUnoAnnouncement(current => current === announcement ? '' : current), 3200);
     });
-    connection.onreconnected(async () => {
-      try {
-        const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
-        const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
-        if (value && active) { acceptGame(value); }
-        if (active) setNotice('Reconnected to the room.');
-      } catch (e) { if (active) setError(e instanceof Error ? e.message : 'Could not rejoin room.'); }
-    });
-    connection.start().then(async () => {
-      if (!active) { await connection.stop(); return; }
+    const rejoin = async () => {
       const joined = await connection.invoke<Room>('JoinRoom', access.room.code, access.accessToken);
-      if (active) setHub(connection);
+      if (!active) return;
+      lastRoomSequence.current = 0;
+      lastGameSequence.current = 0;
+      lastActionSequence.current = 0;
+      acceptRoom(joined);
       const value = joined.gameStatus == null ? null : await connection.invoke<Game | null>('GetGameState', access.room.code, access.accessToken);
-      if (value && active) { acceptGame(value); }
-      await refresh();
-    }).catch(e => { if (active) setError('Realtime connection failed: ' + (e instanceof Error ? e.message : 'check API URL and HTTPS certificate')); });
-    return () => { active = false; setHub(old => old === connection ? null : old); void connection.stop(); };
+      if (!active) return;
+      if (value) acceptGame(value);
+      setHub(connection);
+      setReconnecting(false);
+    };
+    let retry: number | undefined;
+    const start = async () => {
+      if (!active) return;
+      try {
+        await connection.start();
+        if (!active) { await connection.stop(); return; }
+        await rejoin();
+      } catch {
+        if (!active) return;
+        setReconnecting(true);
+        if (connection.state === 'Connected') { await connection.stop(); return; }
+        retry = window.setTimeout(start, 2000);
+      }
+    };
+    connection.onreconnecting(() => { if (active) { setHub(null); setReconnecting(true); } });
+    connection.onreconnected(async () => {
+      try { await rejoin(); if (active) setNotice('Reconnected to the room.'); }
+      catch { if (active) await connection.stop(); }
+    });
+    connection.onclose(() => {
+      if (!active) return;
+      setHub(null); setReconnecting(true);
+      window.clearTimeout(retry);
+      retry = window.setTimeout(start, 2000);
+    });
+    void start();
+    return () => { active = false; window.clearTimeout(retry); setReconnecting(false); setHub(old => old === connection ? null : old); void connection.stop(); };
   }, [access?.playerId, access?.room.code, access?.accessToken, refresh]);
 
   // A ref closes the gap before React commits disabled button state.
@@ -415,6 +439,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
       </section>}
       {access && game && game.gameStatus !== 1 && unoAnnouncement && <div className="uno-celebration-layer" key={unoAnimationKey} role="status" aria-live="polite"><div className="uno-celebration-card"><span className="uno-burst" aria-hidden="true">✦</span><span className="uno-word">UNO!</span><strong>{unoAnnouncement}</strong><span className="uno-subtitle">ONE CARD LEFT. MAKE IT COUNT.</span></div></div>}
       {access && game && game.gameStatus === 1 && <div className={"game-over-overlay"+(feedback.motion?"":" feedback-motion-off")} role="dialog" aria-modal="true" aria-labelledby="game-over-title"><div className="game-over-card batch4-victory"><div className="victory-confetti" aria-hidden="true">{Array.from({length:24},(_,i)=><i key={i} style={{left:(i*37%100)+"%",top:(i*23%100)+"%", background:["#ffca27","#ff626b","#24bd98","#7d91ff"][i%4],animationDelay:(i%7)*.13+"s",transform:"rotate("+(i*31)+"deg)"}}/>)}</div><div className="winner-medallion" aria-hidden="true">🏆</div><span className="mini-label">{winner?.playerId === game.viewerPlayerId ? "VICTORY!" : "MATCH COMPLETE"}</span><h2 id="game-over-title">{winner ? winner.displayName + " wins!" : "Game over!"}</h2><p>{winner ? "A perfect finish. The table belongs to " + winner.displayName + "." : "This match has ended. Ready for another round?"}</p><div className="winner-stats"><span><strong>{game.players.length}</strong><small>PLAYERS</small></span><span><strong>{game.discardPileCount}</strong><small>CARDS PLAYED</small></span><span><strong>{game.ruleSet === 1 ? "HOUSE" : "OFFICIAL"}</strong><small>RULE SET</small></span></div>{player && <MatchReward key={game.matchId} matchId={game.matchId} player={player} onUpdate={updateProfile}/>}<div className="winner-actions"><button className="button button-primary winner-exit" disabled={busy} onClick={() => void playAgain()}>{busy ? 'Preparing lobby…' : 'Play Again'} <span>↻</span></button><button className="button button-secondary winner-home" disabled={busy} onClick={() => void leave()}>Back to Home</button></div><p className="result-footnote">Choose your next move. Players who opt into the rematch will meet in a fresh lobby.</p></div></div>}
+      {access && reconnecting && <div className="game-over-overlay" role="status" aria-live="polite"><div className="game-over-card"><LoadingScreen title="Reconnecting to your match" compact/><p>Your room is saved. Waiting for the server to become available.</p></div></div>}
       {error && <div className="toast toast-error" role="alert"><span>!</span><div><strong>Something went wrong</strong><p>{error}</p></div><button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
       {notice && !error && <div className="toast toast-success" role="status"><span>✓</span><p>{notice}</p><button onClick={() => setNotice('')} aria-label="Dismiss notice">×</button></div>}
     </main><footer className="footer"><span>UNO<span className="brand-dot">.</span></span><span>Built for friendly rivalries.</span><span>Classic deck · Real-time play</span></footer>

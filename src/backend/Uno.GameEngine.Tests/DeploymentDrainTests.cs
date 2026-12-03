@@ -4,6 +4,27 @@ using Uno.GameEngine;
 public sealed class DeploymentDrainTests
 {
     [Fact]
+    public void HandoverRestoresMatchAndExtendsTurnDeadline()
+    {
+        var rooms = new RoomStore();
+        var match = rooms.CreatePractice("Player", 1, BotDifficulty.Easy, UnoRuleSet.Official, null);
+        var game = match.Room.Game!;
+        var deadline = game.TurnDeadlineUtc;
+        var checkpoint = rooms.ExportRuntime(handover: true);
+        var restored = new RoomStore(clock: new FutureClock());
+        restored.RestoreRuntime(checkpoint);
+        var recovered = restored.GetByCode(match.Room.Code).Game!;
+        Assert.Equal(game.MatchId, recovered.MatchId);
+        Assert.True(recovered.TurnDeadlineUtc >= deadline.AddSeconds(29));
+        Assert.Equal(game.CurrentPlayerIndex, recovered.CurrentPlayerIndex);
+        Assert.Equal(match.PlayerId, restored.AuthorizeParticipant(match.Room.Code, match.AccessToken));
+    }
+    private sealed class FutureClock : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow.AddSeconds(30);
+    }
+
+    [Fact]
     public void DrainBlocksNewMatchesButPreservesExistingGame()
     {
         var rooms = new RoomStore();

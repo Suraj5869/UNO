@@ -119,12 +119,12 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     }
 
     private sealed record CheckpointRow(string Json,long Generation);
-    private async Task Save(CancellationToken ct)
+    private async Task Save(CancellationToken ct, bool handover = false)
     {
         if(Source is not {} source) return;
         if (Volatile.Read(ref _checkpointFault)) throw new InvalidOperationException("Checkpoint recovery fault is latched.");
         var generation=checked(_generation+1);
-        var json=Encrypt(rooms.ExportRuntime(),generation);
+        var json=Encrypt(rooms.ExportRuntime(handover),generation);
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
         var db = _writerLease?.Connection ?? owned!;
         int affected;
@@ -191,10 +191,11 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 {
                     logger.LogInformation("Deployment handover requested; draining runtime operations");
                     if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct);
-                    await Save(ct);
+                    await Save(ct, handover: true);
                     // A cancelled contender need not interrupt the current owner.
                     if (!await _writerLease.HandoverRequestedAsync(ct))
                     {
+                        await Save(ct);
                         Admission?.Activate();
                         continue;
                     }
@@ -229,7 +230,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 
     public override async Task StopAsync(CancellationToken ct)
     {
-        try { if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct); await base.StopAsync(ct); if (!_handedOver && !Volatile.Read(ref _checkpointFault)) await Save(ct); }
+        try { if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct); await base.StopAsync(ct); if (!_handedOver && !Volatile.Read(ref _checkpointFault)) await Save(ct, handover: true); }
         finally { await ReleaseLease(); }
     }
 

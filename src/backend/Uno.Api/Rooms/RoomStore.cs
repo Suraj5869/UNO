@@ -60,10 +60,10 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
     private readonly Dictionary<Guid,HashSet<Guid>> _participation = new();
     private readonly Dictionary<Guid,(string Code,string Token,string? Connection,DateTimeOffset? Expires)> _presence = new();
 
-    public sealed record RuntimeCheckpoint(UnoGameRoom.Checkpoint[] Rooms,Dictionary<string,Dictionary<string,Guid>> Tokens,Dictionary<string,Dictionary<Guid,string>> Rematches,Dictionary<Guid,BotDifficulty> Bots,Dictionary<Guid,int> Practice,Guid[] Ranked,Dictionary<Guid,List<ResultPlayer>> Departed,Dictionary<Guid,HashSet<Guid>> Participation,Dictionary<Guid,Guid> Accounts,CompletedMatch[] Pending,Guid[] Captured,string[] Queues, Dictionary<Guid,Guid>? SeatSessions = null, Dictionary<Guid,DateTimeOffset>? CredentialExpiry = null);
-    public string ExportRuntime()
+    public sealed record RuntimeCheckpoint(UnoGameRoom.Checkpoint[] Rooms,Dictionary<string,Dictionary<string,Guid>> Tokens,Dictionary<string,Dictionary<Guid,string>> Rematches,Dictionary<Guid,BotDifficulty> Bots,Dictionary<Guid,int> Practice,Guid[] Ranked,Dictionary<Guid,List<ResultPlayer>> Departed,Dictionary<Guid,HashSet<Guid>> Participation,Dictionary<Guid,Guid> Accounts,CompletedMatch[] Pending,Guid[] Captured,string[] Queues, Dictionary<Guid,Guid>? SeatSessions = null, Dictionary<Guid,DateTimeOffset>? CredentialExpiry = null, DateTimeOffset? HandoverAt = null);
+    public string ExportRuntime(bool handover = false)
     {
-        lock (_sync) return System.Text.Json.JsonSerializer.Serialize(new RuntimeCheckpoint(_roomsByCode.Values.Select(r=>r.ExportCheckpoint()).ToArray(),_tokensByRoomCode,_rematchCandidatesByRoomCode,_bots,_practiceMatches,_rankedMatches.ToArray(),_departed,_participation,_accounts,_pendingResults.Values.ToArray(),_captured.ToArray(),_matchmakingRooms.ToArray(),_seatSessions,_credentialExpiry));
+        lock (_sync) return System.Text.Json.JsonSerializer.Serialize(new RuntimeCheckpoint(_roomsByCode.Values.Select(r=>r.ExportCheckpoint()).ToArray(),_tokensByRoomCode,_rematchCandidatesByRoomCode,_bots,_practiceMatches,_rankedMatches.ToArray(),_departed,_participation,_accounts,_pendingResults.Values.ToArray(),_captured.ToArray(),_matchmakingRooms.ToArray(),_seatSessions,_credentialExpiry,handover ? Now : null));
     }
     public void RestoreRuntime(string json, bool replace = false)
     {
@@ -77,8 +77,14 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
                 _participation.Clear(); _presence.Clear(); _seatSessions.Clear(); _accounts.Clear();
                 _pendingResults.Clear(); _captured.Clear(); _matchmakingRooms.Clear(); _credentialExpiry.Clear();
             }
-            foreach(var room in c.Rooms) _roomsByCode.Add(room.Code,UnoGameRoom.RestoreCheckpoint(room));
-            foreach(var p in c.Tokens) { _tokensByRoomCode.Add(p.Key,p.Value); foreach(var token in p.Value) { _presence[token.Value]=(p.Key,token.Key,null,Now.AddSeconds(60)); _credentialExpiry[token.Value]=c.CredentialExpiry?.GetValueOrDefault(token.Value) ?? Now; } }
+            foreach(var room in c.Rooms)
+            {
+                var restored = UnoGameRoom.RestoreCheckpoint(room);
+                if (c.HandoverAt is {} paused) restored.Game?.ResumeAfterHandover(Now - paused);
+                _roomsByCode.Add(room.Code,restored);
+            }
+            _drainUntil = null; _drainId = null;
+            foreach(var p in c.Tokens) { _tokensByRoomCode.Add(p.Key,p.Value); foreach(var token in p.Value) { _presence[token.Value]=(p.Key,token.Key,null,Now.AddSeconds(c.HandoverAt.HasValue ? 120 : 60)); _credentialExpiry[token.Value]=c.CredentialExpiry?.GetValueOrDefault(token.Value) ?? Now; } }
             foreach(var p in c.Rematches) _rematchCandidatesByRoomCode.Add(p.Key,p.Value);
             foreach(var p in c.Bots) _bots.Add(p.Key,p.Value);
             foreach(var p in c.Practice) _practiceMatches.Add(p.Key,p.Value);
