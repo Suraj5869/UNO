@@ -74,8 +74,16 @@ public sealed class RuntimeWriterLease : IAsyncDisposable
         }
     }
 
+    public async Task VerifyOwnershipAsync(CancellationToken ct)
+    {
+        if (!await Connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "select exists(select 1 from pg_locks where locktype='advisory' and pid=pg_backend_pid() and classid=0 and objid=120603 and objsubid=1 and granted)", cancellationToken: ct)))
+            throw new InvalidOperationException("Runtime writer advisory lock lost; use session-mode pooling.");
+    }
+
     public async Task<bool> HandoverRequestedAsync(CancellationToken ct)
     {
+        await VerifyOwnershipAsync(ct);
         if (!await Connection.ExecuteScalarAsync<bool>(new CommandDefinition("select pg_try_advisory_lock(120604)", cancellationToken: ct))) return true;
         await Connection.ExecuteAsync(new CommandDefinition("select pg_advisory_unlock(120604)", cancellationToken: ct));
         return false;

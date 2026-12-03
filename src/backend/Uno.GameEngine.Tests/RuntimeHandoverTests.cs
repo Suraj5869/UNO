@@ -1,3 +1,4 @@
+using Uno.GameEngine;
 using Uno.Api.Rooms;
 using Npgsql;
 
@@ -44,6 +45,39 @@ public sealed class RuntimeHandoverTests
         await owner.DisposeAsync();
         await using var recovered = await RuntimeWriterLease.TryRecoverAsync(source, CancellationToken.None);
         Assert.NotNull(recovered);
+    }
+
+    [Fact]
+    public async Task MultiplayerCheckpointTransfersBetweenExclusiveOwners()
+    {
+        var cs = Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(cs)) { Assert.NotEqual("true", Environment.GetEnvironmentVariable("CI")); return; }
+        await using var source = NpgsqlDataSource.Create(cs);
+        await using var owner = await RuntimeWriterLease.AcquireAsync(source, CancellationToken.None);
+        var first = new RoomStore();
+        var host = first.Create(new CreateRoomRequest("Host", 2, UnoRuleSet.Official));
+        var guest = first.Join(host.Room.Code, "Guest");
+        first.StartGame(host.Room.Code, host.AccessToken);
+        var before = host.Room.Game!.ExportCheckpoint();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var replacement = RuntimeWriterLease.AcquireForDeploymentAsync(source, timeout.Token);
+        while (!await owner.HandoverRequestedAsync(timeout.Token)) await Task.Delay(50, timeout.Token);
+        var admission = new RuntimeAdmission();
+        await admission.DrainAsync();
+        var checkpoint = first.ExportRuntime(handover: true);
+        await owner.DisposeAsync();
+        await using var next = await replacement;
+        await next.VerifyOwnershipAsync(timeout.Token);
+        var second = new RoomStore();
+        second.RestoreRuntime(checkpoint);
+        var after = second.GetByCode(host.Room.Code).Game!.ExportCheckpoint();
+        Assert.Equal(before.MatchId, after.MatchId);
+        Assert.Equal(before.Index, after.Index);
+        Assert.Equal(before.Draw, after.Draw);
+        Assert.Equal(before.Discard, after.Discard);
+        Assert.Equal(before.Players.SelectMany(x => x.Hand), after.Players.SelectMany(x => x.Hand));
+        Assert.Equal(host.PlayerId, second.AuthorizeParticipant(host.Room.Code, host.AccessToken));
+        Assert.Equal(guest.PlayerId, second.AuthorizeParticipant(host.Room.Code, guest.AccessToken));
     }
 
     [Fact]

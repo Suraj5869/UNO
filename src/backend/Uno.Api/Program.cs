@@ -256,6 +256,7 @@ public static class UnoApi
             rooms.CancelDeployment(id);
             return Results.NoContent();
         });
+        app.MapGet("/api/health/version", () => Results.Ok(new { commit = Environment.GetEnvironmentVariable("RENDER_GIT_COMMIT") ?? "unknown" }));
         app.MapGet("/api/health/live", () => Results.Ok());
         app.MapGet("/api/health/ready", (RuntimeRecoveryService recovery) =>
             recovery.Healthy ? Results.Ok() : Results.StatusCode(503));

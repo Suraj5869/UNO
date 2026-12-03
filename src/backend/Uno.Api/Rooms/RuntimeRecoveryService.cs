@@ -84,7 +84,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             {
                 _writerLease = await RuntimeWriterLease.AcquireForDeploymentAsync(source, ct);
             }
-            await RestoreCheckpointAsync(db, ct);
+            await RestoreCheckpointAsync(_writerLease?.Connection ?? db, ct);
             Interlocked.Exchange(ref _lastSuccess, Environment.TickCount64);
         }
         Admission?.Activate();
@@ -123,10 +123,13 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     {
         if(Source is not {} source) return;
         if (Volatile.Read(ref _checkpointFault)) throw new InvalidOperationException("Checkpoint recovery fault is latched.");
+        if (services.GetRequiredService<IHostEnvironment>().IsProduction() && _writerLease is null)
+            throw new InvalidOperationException("Checkpoint writer ownership is required.");
         var generation=checked(_generation+1);
         var json=Encrypt(rooms.ExportRuntime(handover),generation);
         await using var owned = _writerLease is null ? await source.OpenConnectionAsync(ct) : null;
         var db = _writerLease?.Connection ?? owned!;
+        if (_writerLease is not null) await _writerLease.VerifyOwnershipAsync(ct);
         int affected;
         try
         {
@@ -215,7 +218,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             catch(Exception ex) when(ex is not OperationCanceledException)
             {
                 logger.LogError(ex,"Runtime checkpoint failed");
-                if (_writerLease is not null && _writerLease.Connection.State != System.Data.ConnectionState.Open)
+                if (Volatile.Read(ref _checkpointFault) || (_writerLease is not null && (_writerLease.Connection.State != System.Data.ConnectionState.Open || Admission?.Active == false)))
                 {
                     if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct);
                     Volatile.Write(ref _checkpointFault, true);
@@ -230,7 +233,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
 
     public override async Task StopAsync(CancellationToken ct)
     {
-        try { if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct); await base.StopAsync(ct); if (!_handedOver && !Volatile.Read(ref _checkpointFault)) await Save(ct, handover: true); }
+        try { await base.StopAsync(ct); if (Admission is {} admission) await admission.DrainAsync().WaitAsync(ct); if (!_handedOver && !Volatile.Read(ref _checkpointFault)) await Save(ct, handover: true); }
         finally { await ReleaseLease(); }
     }
 

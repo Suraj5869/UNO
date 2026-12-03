@@ -10,7 +10,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 55
     environment: production
     env:
       API: https://uno-api-zxyg.onrender.com
@@ -43,4 +43,16 @@ jobs:
           done
           curl -fsS --max-time 30 -X POST "$DEPLOY_HOOK" >/dev/null
           triggered=1
-          echo "Render deployment requested; verify deployed commit and readiness in Render."
+          echo "Render deployment requested; waiting for expected commit and readiness."
+          end=$((SECONDS + 900))
+          while [ "$SECONDS" -lt "$end" ]; do
+            version=$(curl -fsS --max-time 10 "$API/api/health/version" || true)
+            if [ "$(jq -r '.commit // empty' <<<"$version" 2>/dev/null || true)" = "$GITHUB_SHA" ] &&
+               curl -fsS --max-time 10 "$API/api/health/ready" >/dev/null; then
+              echo "Expected commit is ready: $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::Expected commit did not become ready within 15 minutes."
+          exit 1
