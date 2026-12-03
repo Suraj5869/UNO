@@ -113,7 +113,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
                 beforeDraw = drawTarget.Hand.Count;
             }
 
-            new UnoGameEngine().PlayCard(game, gamePlayerId, card, chosenColor);
+            GameVariants.Resolve(room.Variant).PlayCard(game, gamePlayerId, card, chosenColor);
             if (drawTarget is not null) automaticDrawCount = drawTarget.Hand.Count - beforeDraw;
         }, playerId => playedCard is null
             ? null
@@ -122,12 +122,12 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
 
     public Task DrawCard(string code, string accessToken, string revision) =>
         ExecuteAction(code, accessToken, revision, (room, playerId) =>
-            new UnoGameEngine().DrawCard(RequireGame(room), GetGamePlayerId(room, playerId)),
+            GameVariants.Resolve(room.Variant).DrawCard(RequireGame(room), GetGamePlayerId(room, playerId)),
             playerId => new GameActionPayload("CardDrawn", playerId, null, 1));
 
     public Task PassAfterDraw(string code, string accessToken, string revision) =>
         ExecuteAction(code, accessToken, revision, (room, playerId) =>
-            new UnoGameEngine().PassAfterDraw(RequireGame(room), GetGamePlayerId(room, playerId)));
+            GameVariants.Resolve(room.Variant).PassAfterDraw(RequireGame(room), GetGamePlayerId(room, playerId)));
 
     public Task AcceptDrawPenalty(string code, string accessToken, string revision)
     {
@@ -137,7 +137,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
             var game = RequireGame(room);
             var before = game.CurrentPlayer;
             var beforeCount = before.Hand.Count;
-            new UnoGameEngine().AcceptDrawPenalty(game, GetGamePlayerId(room, playerId));
+            GameVariants.Resolve(room.Variant).AcceptDrawPenalty(game, GetGamePlayerId(room, playerId));
             drawCount = before.Hand.Count - beforeCount;
         }, playerId => drawCount > 0 ? new GameActionPayload("CardsDrawn", playerId, null, drawCount) : null);
     }
@@ -150,7 +150,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
             var game = RequireGame(room);
             var before = game.CurrentPlayer;
             var beforeCount = before.Hand.Count;
-            new UnoGameEngine().AcceptWildDrawFour(game, GetGamePlayerId(room, playerId));
+            GameVariants.Resolve(room.Variant).AcceptWildDrawFour(game, GetGamePlayerId(room, playerId));
             drawCount = before.Hand.Count - beforeCount;
         }, playerId => drawCount > 0 ? new GameActionPayload("CardsDrawn", playerId, null, drawCount) : null);
     }
@@ -162,7 +162,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
         return ExecuteAction(code, accessToken, revision, (room, playerId) =>
         {
             var game = RequireGame(room);
-            var result = new UnoGameEngine().ChallengeWildDrawFour(game, GetGamePlayerId(room, playerId));
+            var result = GameVariants.Resolve(room.Variant).ChallengeWildDrawFour(game, GetGamePlayerId(room, playerId));
             drawTargetPlayerId = room.Players.First(player => player.GamePlayerId == result.DrawnPlayerId).Id;
             drawCount = result.DrawCount;
         }, _ => drawTargetPlayerId is null || drawCount == 0
@@ -179,7 +179,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
             RequireConnection(code, accessToken);
             RequireRevision(room, revision);
             var participant = room.Players.First(candidate => candidate.Id == playerId);
-            new UnoGameEngine().CallUno(RequireGame(room), GetGamePlayerId(room, playerId));
+            GameVariants.Resolve(room.Variant).CallUno(RequireGame(room), GetGamePlayerId(room, playerId));
             return participant.DisplayName;
         });
 
@@ -198,7 +198,7 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
             var targetId = GetGamePlayerId(room, targetPlayerId);
             var target = game.Players.First(player => player.Id == targetId);
             var before = target.Hand.Count;
-            new UnoGameEngine().CatchUno(game, GetGamePlayerId(room, playerId), targetId);
+            GameVariants.Resolve(room.Variant).CatchUno(game, GetGamePlayerId(room, playerId), targetId);
             drawCount = target.Hand.Count - before;
         }, _ => drawCount > 0 ? new GameActionPayload("CardsDrawn", targetPlayerId, null, drawCount) : null);
     }

@@ -158,12 +158,12 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
             }
         }
     }
-    public (UnoGameRoom Room, Guid PlayerId, string AccessToken) CreatePractice(string name,int count,BotDifficulty difficulty,UnoRuleSet rules,Guid? userId)
+    public (UnoGameRoom Room, Guid PlayerId, string AccessToken) CreatePractice(string name,int count,BotDifficulty difficulty,UnoRuleSet rules,Guid? userId,GameVariant variant = GameVariant.Classic)
     {
         if(count is <1 or >9 || !Enum.IsDefined(difficulty)) throw new ArgumentException("Choose 1–9 bots and a valid difficulty.");
         lock(_sync)
         {
-            var access=Create(new CreateRoomRequest(name,count+1,rules),userId);
+            var access=Create(new CreateRoomRequest(name,count+1,rules,variant),userId);
             AddBots(access.Room.Code,access.AccessToken,count,difficulty);
             StartGame(access.Room.Code,access.AccessToken);
             return access;
@@ -187,15 +187,16 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
         if (!participants.Any(p => p.UserId.HasValue)) return;
         _captured.Add(game.MatchId);
         _pendingResults.TryAdd(game.MatchId, new CompletedMatch(game.MatchId, room.Id, room.Code,
-            room.MaximumPlayers, (int)game.RuleSet, game.StartedAt, DateTimeOffset.UtcNow, game.CardsPlayed, participants, _rankedMatches.Contains(game.MatchId) ? "ranked" : _practiceMatches.ContainsKey(game.MatchId) ? "bots" : "rooms", _practiceMatches.TryGetValue(game.MatchId,out var difficulty) ? difficulty : null, abandoned));
+            room.MaximumPlayers, (int)game.RuleSet, game.StartedAt, DateTimeOffset.UtcNow, game.CardsPlayed, participants, _rankedMatches.Contains(game.MatchId) ? "ranked" : _practiceMatches.ContainsKey(game.MatchId) ? "bots" : "rooms", _practiceMatches.TryGetValue(game.MatchId,out var difficulty) ? difficulty : null, abandoned, game.Variant));
     }
 
     private readonly HashSet<Guid> _captured = new();
     private readonly HashSet<string> _matchmakingRooms = new(StringComparer.OrdinalIgnoreCase);
 
     // Waiting public rooms are FIFO queues for an exact player count and rule set.
-    public (UnoGameRoom Room, Guid PlayerId, string AccessToken) FindMatch(string displayName, Guid? userId = null, int maximumPlayers = 2, UnoRuleSet ruleSet = UnoRuleSet.Official)
+    public (UnoGameRoom Room, Guid PlayerId, string AccessToken) FindMatch(string displayName, Guid? userId = null, int maximumPlayers = 2, UnoRuleSet ruleSet = UnoRuleSet.Official, GameVariant variant = GameVariant.Classic)
     {
+        GameVariants.RequireAvailable(variant);
         if (maximumPlayers is < 2 or > 10 || !Enum.IsDefined(ruleSet))
             throw new ArgumentException("Choose 2–10 players and a valid rule set.");
         lock (_sync)
@@ -205,11 +206,11 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
                 throw new InvalidOperationException("Your account is already searching for a match.");
             var waiting = _roomsByCode.Values.FirstOrDefault(room =>
                 _matchmakingRooms.Contains(room.Code) && room.Status == UnoRoomStatus.Waiting &&
-                room.MaximumPlayers == maximumPlayers && room.RuleSet == ruleSet &&
+                room.MaximumPlayers == maximumPlayers && room.RuleSet == ruleSet && room.Variant == variant &&
                 room.Players.Count < maximumPlayers);
             if (waiting is null)
             {
-                var created = Create(new CreateRoomRequest(displayName, maximumPlayers, ruleSet), userId);
+                var created = Create(new CreateRoomRequest(displayName, maximumPlayers, ruleSet, variant), userId);
                 _matchmakingRooms.Add(created.Room.Code);
                 return created;
             }
@@ -254,7 +255,7 @@ public sealed class RoomStore(Func<UnoGameRoom, Random?>? dealRandom = null, Tim
         var room = new UnoGameRoom(
             request.CreatorDisplayName,
             request.MaximumPlayers,
-            request.RuleSet);
+            request.RuleSet, request.Variant);
         var accessToken = GenerateAccessToken();
 
         lock (_sync)

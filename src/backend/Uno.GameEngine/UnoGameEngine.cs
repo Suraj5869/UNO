@@ -4,7 +4,7 @@ namespace Uno.GameEngine;
 /// Applies player actions to a game state. The API layer should call this
 /// class rather than changing game state directly.
 /// </summary>
-public sealed class UnoGameEngine
+public sealed class UnoGameEngine : IUnoGameEngine
 {
     private readonly Random _random;
 

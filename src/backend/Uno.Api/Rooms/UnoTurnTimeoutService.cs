@@ -23,7 +23,7 @@ public sealed class UnoTurnTimeoutService(RoomStore roomStore, RoomRealtimePubli
 
                         var currentGamePlayerId = game.CurrentPlayer.Id;
                         var before = game.CurrentPlayer.Hand.Count;
-                        if (!new UnoGameEngine().AutoResolveTimedOutTurn(game, DateTimeOffset.UtcNow))
+                        if (!GameVariants.Resolve(game.Variant).AutoResolveTimedOutTurn(game, DateTimeOffset.UtcNow))
                             return (Resolved: false, Action: (GameActionEvent?)null);
 
                         var drawCount = game.Players.First(player => player.Id == currentGamePlayerId).Hand.Count - before;

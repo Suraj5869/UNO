@@ -41,7 +41,7 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         }
         if(now<scheduled.Due || now>=game.TurnDeadlineUtc || (game.PlayerAwaitingUnoCallId!=game.CurrentPlayer.Id && game.UnoCallDeadlineUtc is {} grace && now<grace)) return null;
         _scheduled.Remove(room.Code);
-        var engine=new UnoGameEngine();
+        var engine=GameVariants.Resolve(game.Variant);
         var player=game.CurrentPlayer;
         var hand=player.Hand;
         var legal=hand.Where(c=>
