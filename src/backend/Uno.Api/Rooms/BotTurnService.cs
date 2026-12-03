@@ -44,26 +44,12 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         var engine=GameVariants.Resolve(game.Variant);
         var player=game.CurrentPlayer;
         var hand=player.Hand;
-        var legal=hand.Where(c=>
-            (hand.Count>1 || c.Type==CardType.Number) &&
-            (!game.CanPassAfterDraw || c==game.JustDrawnCardForCurrentPlayer) &&
-            (game.PendingDrawAmount>0
-                ? game.RuleSet==UnoRuleSet.House && c.Type==game.PendingDrawType
-                : c.Type is CardType.Wild or CardType.WildDrawFour || c.Color==game.ActiveColor ||
-                  (c.Type==game.TopDiscard.Type && (c.Type!=CardType.Number || c.Number==game.TopDiscard.Number))) &&
-            (c.Type!=CardType.WildDrawFour || !hand.Any(h=>h.Color==game.ActiveColor && h.Type is not (CardType.Wild or CardType.WildDrawFour)))).ToArray();
-        if(game.IsWildDrawFourChallengePending && game.RuleSet!=UnoRuleSet.House) legal=[];
+        var strategy=BotStrategies.Resolve(game.Variant);
+        var legal=strategy.LegalCards(game);
         GameActionPayload payload;
         if(legal.Length>0)
         {
-            var nextIndex=(game.CurrentPlayerIndex+game.TurnDirection+game.Players.Count)%game.Players.Count;
-            var threatened=game.Players[nextIndex].Hand.Count<=2;
-            int Score(UnoCard c) => (c.Type is CardType.Wild or CardType.WildDrawFour ? -5 : hand.Count(h=>h.Color==c.Color))
-                +(difficulty==BotDifficulty.Hard && threatened && c.Type is CardType.Skip or CardType.DrawTwo or CardType.WildDrawFour ? 20:0);
-            var card=difficulty==BotDifficulty.Easy?legal[Random.Shared.Next(legal.Length)]:legal.OrderByDescending(Score).First();
-            var color=card.Type is CardType.Wild or CardType.WildDrawFour
-                ? new[]{CardColor.Red,CardColor.Yellow,CardColor.Green,CardColor.Blue}.OrderByDescending(c=>difficulty==BotDifficulty.Easy?Random.Shared.Next(100):hand.Count(h=>h.Color==c)).First()
-                : CardColor.None;
+            var (card,color)=strategy.Choose(game,legal,difficulty);
             engine.PlayCard(game,player.Id,card,color);
             if(game.Status==GameStatus.InProgress && game.PlayerAwaitingUnoCallId==player.Id) engine.CallUno(game,player.Id);
             payload=new("CardPlayed",seat.Id,UnoCardResponse.From(card));
