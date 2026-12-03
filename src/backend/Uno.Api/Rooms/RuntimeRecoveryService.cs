@@ -7,8 +7,9 @@ using Npgsql;
 namespace Uno.Api.Rooms;
 
 // Single API instance only. Checkpoints are private server data.
-public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider services,ILogger<RuntimeRecoveryService> logger) : BackgroundService
+public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider services,ILogger<RuntimeRecoveryService> logger, bool requireWriterLease = false) : BackgroundService
 {
+    private bool RequiresWriter => requireWriterLease || services.GetRequiredService<IHostEnvironment>().IsProduction();
     private RuntimeAdmission? Admission => services.GetService<RuntimeAdmission>();
     private bool _handedOver;
     private long _lastSuccess;
@@ -80,7 +81,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 select user_id,amount,idempotency_key from uno.xp_transactions limit 0;
                 select room_code from uno.live_room_invitations limit 0;
                 """,cancellationToken:ct));
-            if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
+            if (RequiresWriter)
             {
                 _writerLease = await RuntimeWriterLease.AcquireForDeploymentAsync(source, ct);
             }
@@ -123,7 +124,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
     {
         if(Source is not {} source) return;
         if (Volatile.Read(ref _checkpointFault)) throw new InvalidOperationException("Checkpoint recovery fault is latched.");
-        if (services.GetRequiredService<IHostEnvironment>().IsProduction() && _writerLease is null)
+        if (RequiresWriter && _writerLease is null)
             throw new InvalidOperationException("Checkpoint writer ownership is required.");
         var generation=checked(_generation+1);
         var json=Encrypt(rooms.ExportRuntime(handover),generation);
