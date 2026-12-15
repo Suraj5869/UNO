@@ -47,10 +47,13 @@ test('a player can call UNO within the three-second grace period and all clients
     await expect(actor.page.getByRole('button', { name: 'UNO!' })).toBeEnabled();
 
     await actor.page.getByRole('button', { name: 'UNO!' }).click();
-    for (const player of players) {
+    await Promise.all(players.map(async player => {
+      const avatar = player === actor ? player.page.locator('.my-seat .turn-avatar-frame') : player.page.locator('.opponent').filter({ has: player.page.getByText(actor.name, { exact: true }) }).locator('.turn-avatar-frame');
+      await expect(avatar.getByRole('status')).toHaveText('UNO!');
       await expect(player.page.locator('.uno-banner')).toHaveCount(0);
-      await expect(player.page.locator('.uno-celebration-layer')).toContainText(actor.name + ' says UNO!');
-    }
+      await expect(player.page.locator('.uno-celebration-layer')).toHaveCount(0);
+    }));
+    await expect(actor.page.getByRole('button', { name: 'UNO!' })).toBeDisabled();
   } finally {
     await closePlayers(players);
   }
@@ -70,13 +73,8 @@ test('a different player can catch a missed UNO after the grace period and the t
     await expect(catchButton).toHaveCount(0);
     await expect(catchButton).toBeVisible({ timeout: 8_000 });
 
-    // The server must reject a late UNO call even if nobody has caught the
-    // player yet; the missed call remains available for another participant.
-    await actor.page.getByRole('button', { name: 'UNO!' }).click();
-    // SignalR hides Hub exception details in production, so the client receives
-    // a generic invocation error. The still-visible catch action and successful
-    // +2 draw below prove the late call was rejected and the missed call remains active.
-    await expect(actor.page.getByRole('alert')).toBeVisible();
+    // The expired declaration is disabled in the UI; engine tests cover direct late calls.
+    await expect(actor.page.getByRole('button', { name: 'UNO!' })).toBeDisabled();
     await expect(catchButton).toBeVisible();
 
     await catchButton.click();
