@@ -40,6 +40,8 @@ public sealed record GameStateResponse(
     public GameVariant Variant { get; init; }
     public Guid MatchId { get; init; }
     public long SnapshotSequence { get; init; }
+    public DateTimeOffset ServerTimeUtc { get; init; }
+    public DateTimeOffset? UnoCallDeadlineUtc { get; init; }
 
     public static GameStateResponse From(UnoGameRoom room, Guid viewerPlayerId)
     {
@@ -89,7 +91,7 @@ public sealed record GameStateResponse(
                     isViewer
                         ? gamePlayer.Hand.Select(UnoCardResponse.From).ToArray()
                         : null);
-            }).ToArray()) { SnapshotSequence = SnapshotOrder.Next(), MatchId = game.MatchId, Variant = game.Variant, ActionRevision = Revision(room) };
+            }).ToArray()) { ServerTimeUtc = DateTimeOffset.UtcNow, UnoCallDeadlineUtc = game.UnoCallDeadlineUtc, SnapshotSequence = SnapshotOrder.Next(), MatchId = game.MatchId, Variant = game.Variant, ActionRevision = Revision(room) };
     }
 }
 
