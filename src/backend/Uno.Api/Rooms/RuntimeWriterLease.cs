@@ -77,7 +77,7 @@ public sealed class RuntimeWriterLease : IAsyncDisposable
     public async Task VerifyOwnershipAsync(CancellationToken ct)
     {
         if (!await Connection.ExecuteScalarAsync<bool>(new CommandDefinition(
-            "select exists(select 1 from pg_locks where locktype='advisory' and pid=pg_backend_pid() and classid=0 and objid=120603 and objsubid=1 and granted)", cancellationToken: ct)))
+            "select exists(select 1 from pg_locks where locktype='advisory' and pid=pg_backend_pid() and classid=0 and objid=120603 and objsubid=1 and mode='ExclusiveLock' and granted)", cancellationToken: ct)))
             throw new InvalidOperationException("Runtime writer advisory lock lost; use session-mode pooling.");
     }
 
