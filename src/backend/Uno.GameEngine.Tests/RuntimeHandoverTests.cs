@@ -81,6 +81,27 @@ public sealed class RuntimeHandoverTests
     }
 
     [Fact]
+    public async Task SharedAdvisoryLockDoesNotAuthorizeCheckpointWriter()
+    {
+        var cs = Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
+        if (string.IsNullOrWhiteSpace(cs)) { Assert.NotEqual("true", Environment.GetEnvironmentVariable("CI")); return; }
+        await using var source = NpgsqlDataSource.Create(cs);
+        await using var owner = await RuntimeWriterLease.AcquireAsync(source, CancellationToken.None);
+        await using var command = owner.Connection.CreateCommand();
+        command.CommandText = "select pg_advisory_unlock(120603); select pg_advisory_lock_shared(120603)";
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => owner.VerifyOwnershipAsync(CancellationToken.None));
+        }
+        finally
+        {
+            command.CommandText = "select pg_advisory_unlock_shared(120603)";
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    [Fact]
     public async Task ReplacementRequestsAndAcquiresExclusiveWriter()
     {
         var cs = Environment.GetEnvironmentVariable("UNO_TEST_POSTGRES");
