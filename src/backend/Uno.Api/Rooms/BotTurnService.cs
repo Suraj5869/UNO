@@ -20,7 +20,8 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
                 {
                     var action=rooms.ExecuteLocked(code,room=>Step(room));
                     if(action is null) continue;
-                    await publisher.PublishGameActionAsync(code,action);
+                    await publisher.PublishGameActionAsync(code,action.Value.Action);
+                    if (action.Value.Uno is { } uno) await publisher.PublishGameActionAsync(code,uno);
                     await publisher.PublishRoomAsync(code);
                     await publisher.PublishGameStateAsync(code);
                 }
@@ -30,12 +31,22 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         }
     }
 
-    private GameActionEvent? Step(UnoGameRoom room)
+    private (GameActionEvent Action, GameActionEvent? Uno)? Step(UnoGameRoom room)
     {
         if(room.Game is not { Status:GameStatus.InProgress } game) { _scheduled.Remove(room.Code); return null; }
+        var now=DateTimeOffset.UtcNow;
+        if (game.PlayerAwaitingUnoCallId is {} target && game.UnoCallDeadlineUtc is {} deadline && now >= deadline)
+        {
+            var catcher = room.Players.FirstOrDefault(p => p.GamePlayerId != target && rooms.GetBot(p.Id) is not null);
+            var targetSeat = room.Players.FirstOrDefault(p => p.GamePlayerId == target);
+            if (catcher is not null && targetSeat is not null)
+            {
+                GameVariants.Resolve(game.Variant).CatchUno(game, catcher.GamePlayerId, target);
+                return (publisher.CaptureGameAction(room.Code,new("CardsDrawn",targetSeat.Id,null,2,targetSeat.Id)),null);
+            }
+        }
         var seat=room.Players.FirstOrDefault(p=>p.GamePlayerId==game.CurrentPlayer.Id);
         if(seat is null || rooms.GetBot(seat.Id) is not {} difficulty) { _scheduled.Remove(room.Code); return null; }
-        var now=DateTimeOffset.UtcNow;
         if(!_scheduled.TryGetValue(room.Code,out var scheduled) || scheduled.Match!=game.MatchId || scheduled.Player!=seat.Id || scheduled.Deadline!=game.TurnDeadlineUtc)
         {
             _scheduled[room.Code]=(game.MatchId,seat.Id,game.TurnDeadlineUtc,now.AddMilliseconds(900));
@@ -49,11 +60,12 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         var strategy=BotStrategies.Resolve(game.Variant);
         var legal=strategy.LegalCards(game);
         GameActionPayload payload;
+        bool declaredUno = false;
         if(legal.Length>0)
         {
             var (card,color)=strategy.Choose(game,legal,difficulty);
             engine.PlayCard(game,player.Id,card,color);
-            if(game.Status==GameStatus.InProgress && game.PlayerAwaitingUnoCallId==player.Id) engine.CallUno(game,player.Id);
+            if(game.Status==GameStatus.InProgress && game.PlayerAwaitingUnoCallId==player.Id) { engine.CallUno(game,player.Id); declaredUno = true; }
             payload=new("CardPlayed",seat.Id,UnoCardResponse.From(card));
         }
         else if(game.PendingDrawAmount>0)
@@ -73,6 +85,6 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
             engine.DrawCard(game,player.Id);
             payload=new("CardDrawn",seat.Id,null,1,seat.Id);
         }
-        return publisher.CaptureGameAction(room.Code,payload);
+        return (publisher.CaptureGameAction(room.Code,payload), declaredUno ? publisher.CaptureGameAction(room.Code,new("UnoCalled",seat.Id,null)) : null);
     }
 }
