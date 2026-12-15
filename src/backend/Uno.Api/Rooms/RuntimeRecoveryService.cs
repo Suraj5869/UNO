@@ -148,6 +148,11 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         {
             Volatile.Write(ref _checkpointFault,true);
             Interlocked.Exchange(ref _lastSuccess,0);
+            // Never adopt a newer generation without restoring its authenticated state.
+            var actual = await db.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
+                "select generation from uno.runtime_checkpoint where id=1", cancellationToken:ct));
+            logger.LogError("Checkpoint write rejected: expected generation {ExpectedGeneration}, observed generation {ObservedGeneration}, affected rows {AffectedRows}, backend PID {BackendPid}",
+                _generation, actual, affected, db.ProcessID);
             throw new InvalidOperationException("Checkpoint missing or generation conflict.");
         }
         _checkpointEstablished=true;
@@ -225,6 +230,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                     Volatile.Write(ref _checkpointFault, true);
                     await ReleaseLease();
                     services.GetRequiredService<IHostApplicationLifetime>().StopApplication();
+                    return;
                 }
             }
         }
