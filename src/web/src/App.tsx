@@ -207,7 +207,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
         return next;
       });
     });
-    connection.on('GameStateUpdated', (value: Game) => { if (active) { if (acceptGame(value) && value.serverTimeUtc) serverOffset.current = Date.parse(value.serverTimeUtc) - Date.now(); } });
+    connection.on('GameStateUpdated', (value: Game) => { if (active) { acceptGame(value); if (value.serverTimeUtc) serverOffset.current = Date.parse(value.serverTimeUtc) - Date.now(); } });
     connection.on('GameAction', (event: GameActionEvent) => {
       if (!active || event.eventSequence <= lastActionSequence.current) return;
       lastActionSequence.current = event.eventSequence;
