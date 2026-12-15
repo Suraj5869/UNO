@@ -180,11 +180,10 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
             RequireRevision(room, revision);
             var participant = room.Players.First(candidate => candidate.Id == playerId);
             GameVariants.Resolve(room.Variant).CallUno(RequireGame(room), GetGamePlayerId(room, playerId));
-            return participant.DisplayName;
+            return publisher.CaptureGameAction(code, new("UnoCalled", participant.Id, null));
         });
 
-        await Clients.Clients(roomStore.AuthorizedConnections(code))
-            .SendAsync("UnoCalled", player);
+        await publisher.PublishGameActionAsync(code, player);
         await publisher.PublishRoomAsync(code);
         await publisher.PublishGameStateAsync(code);
     }
