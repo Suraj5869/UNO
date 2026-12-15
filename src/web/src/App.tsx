@@ -86,6 +86,11 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
   const acceptGame = useCallback((value: Game) => {
     if (value.snapshotSequence <= lastGameSequence.current) return;
     lastGameSequence.current = value.snapshotSequence;
+    if (value.serverTimeUtc) {
+      const serverTime = Date.parse(value.serverTimeUtc);
+      if (Number.isFinite(serverTime)) serverOffset.current = serverTime - Date.now();
+    }
+    setClockNow(Date.now());
     completedGameRef.current = value.gameStatus === 1;
     setGame(value);
   }, []);
@@ -207,7 +212,7 @@ function GameApp({ player, logout, updateProfile }: { player: Profile | null; lo
         return next;
       });
     });
-    connection.on('GameStateUpdated', (value: Game) => { if (active) { acceptGame(value); if (value.serverTimeUtc) serverOffset.current = Date.parse(value.serverTimeUtc) - Date.now(); } });
+    connection.on('GameStateUpdated', (value: Game) => { if (active) acceptGame(value); });
     connection.on('GameAction', (event: GameActionEvent) => {
       if (!active || event.eventSequence <= lastActionSequence.current) return;
       lastActionSequence.current = event.eventSequence;
