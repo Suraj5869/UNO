@@ -39,9 +39,9 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         {
             var catcher = room.Players.FirstOrDefault(p => p.GamePlayerId != target && rooms.GetBot(p.Id) is not null);
             var targetSeat = room.Players.FirstOrDefault(p => p.GamePlayerId == target);
-            if (catcher is not null && targetSeat is not null)
+            if (catcher?.GamePlayerId is Guid catcherId && targetSeat is not null)
             {
-                GameVariants.Resolve(game.Variant).CatchUno(game, catcher.GamePlayerId, target);
+                GameVariants.Resolve(game.Variant).CatchUno(game, catcherId, target);
                 return (publisher.CaptureGameAction(room.Code,new("CardsDrawn",targetSeat.Id,null,2,targetSeat.Id)),null);
             }
         }
