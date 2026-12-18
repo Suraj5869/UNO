@@ -26,13 +26,14 @@ public static class ProductionConfiguration
             throw new InvalidOperationException("Production database TLS must use VerifyFull.");
         if (string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Split('.')[0].ToLowerInvariant() is "postgres" or "service_role" or "supabase_admin")
             throw new InvalidOperationException("Use a dedicated database runtime login.");
-        if (!string.IsNullOrWhiteSpace(config["Security:AnchorConnectionString"]))
-        {
-            var anchor = new Npgsql.NpgsqlConnectionStringBuilder(config["Security:AnchorConnectionString"]);
-            if (anchor.SslMode != Npgsql.SslMode.VerifyFull ||
-                string.Equals(anchor.Host,connection.Host,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("Independent anchor must use VerifyFull and a distinct database host.");
-        }
+        var anchor = new Npgsql.NpgsqlConnectionStringBuilder(Required("Security:AnchorConnectionString"));
+        if (anchor.SslMode != Npgsql.SslMode.VerifyFull ||
+            string.IsNullOrWhiteSpace(anchor.Host) ||
+            string.Equals(anchor.Host,connection.Host,StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Production requires an independent checkpoint anchor on a distinct database host using VerifyFull TLS.");
+        if (string.IsNullOrWhiteSpace(anchor.Username) ||
+            anchor.Username.Split('.')[0].ToLowerInvariant() is "postgres" or "service_role" or "supabase_admin")
+            throw new InvalidOperationException("Use a dedicated least-privilege login for the independent checkpoint anchor.");
         var hosts = Required("AllowedHosts").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (hosts.Length == 0 || hosts.Any(h => h.Contains('*') || Uri.CheckHostName(h) != UriHostNameType.Dns))
             throw new InvalidOperationException("AllowedHosts must list explicit DNS host names.");
