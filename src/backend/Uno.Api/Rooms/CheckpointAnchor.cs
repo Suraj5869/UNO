@@ -10,6 +10,29 @@ namespace Uno.Api.Rooms;
 public sealed class CheckpointAnchor(string connectionString)
 {
     public sealed record AnchorRow(long Generation,string Digest);
+    public enum RecoveryAction { AlreadyCurrent, AdvanceOneGeneration }
+
+    // A primary checkpoint may be exactly one generation ahead when the process
+    // committed it and stopped before advancing the independent anchor.
+    // No other mismatch is safe to reconcile automatically.
+    public static RecoveryAction GetRecoveryAction(AnchorRow? anchor,long generation,string json)
+    {
+        if (anchor is null)
+            throw new InvalidOperationException("Independent checkpoint anchor is missing; trusted recovery required.");
+
+        var digest=Digest(json);
+        if (anchor.Generation==generation)
+        {
+            if (!string.Equals(anchor.Digest,digest,StringComparison.Ordinal))
+                throw new InvalidOperationException("Independent checkpoint anchor mismatch; trusted recovery required.");
+            return RecoveryAction.AlreadyCurrent;
+        }
+
+        if (anchor.Generation==generation-1)
+            return RecoveryAction.AdvanceOneGeneration;
+
+        throw new InvalidOperationException("Independent checkpoint anchor generation mismatch; trusted recovery required.");
+    }
     public static string Digest(string json)
     {
         using var document=JsonDocument.Parse(json);
@@ -26,13 +49,23 @@ public sealed class CheckpointAnchor(string connectionString)
             !string.Equals(anchor.Digest,Digest(json),StringComparison.Ordinal))
             throw new InvalidOperationException("Independent checkpoint anchor mismatch; trusted recovery required.");
     }
-    public async Task VerifyAsync(long generation,string json,CancellationToken ct)
+    public async Task ReconcileAsync(long generation,string json,CancellationToken ct)
     {
-        await using var db=new NpgsqlConnection(connectionString);
-        await db.OpenAsync(ct);
-        var anchor=await db.QuerySingleOrDefaultAsync<AnchorRow>(new CommandDefinition(
-            "select generation,digest from uno_anchor.checkpoint where id=1",cancellationToken:ct));
-        Verify(anchor,generation,json);
+        AnchorRow? anchor;
+        await using (var db=new NpgsqlConnection(connectionString))
+        {
+            await db.OpenAsync(ct);
+            anchor=await db.QuerySingleOrDefaultAsync<AnchorRow>(new CommandDefinition(
+                "select generation,digest from uno_anchor.checkpoint where id=1",cancellationToken:ct));
+        }
+
+        var action=GetRecoveryAction(anchor,generation,json);
+        if (action==RecoveryAction.AdvanceOneGeneration)
+        {
+            // The conditional update proves the anchor has not changed since it
+            // was read. A concurrent or unexpected change remains fail-closed.
+            await AdvanceAsync(anchor!.Generation,anchor.Digest,generation,json,ct);
+        }
     }
     public async Task AdvanceAsync(long previous,string previousDigest,long next,string json,CancellationToken ct)
     {
