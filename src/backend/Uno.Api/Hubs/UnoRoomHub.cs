@@ -172,18 +172,17 @@ public sealed class UnoRoomHub(RoomStore roomStore, RoomRealtimePublisher publis
 
     public async Task CallUno(string code, string accessToken, string revision)
     {
-        var player = roomStore.ExecuteLocked(code, room =>
+        var playerId = roomStore.ExecuteLocked(code, room =>
         {
             RequireSession(code, accessToken);
-        var playerId = roomStore.AuthorizeParticipant(code, accessToken);
+            var participantId = roomStore.AuthorizeParticipant(code, accessToken);
             RequireConnection(code, accessToken);
             RequireRevision(room, revision);
-            var participant = room.Players.First(candidate => candidate.Id == playerId);
-            GameVariants.Resolve(room.Variant).CallUno(RequireGame(room), GetGamePlayerId(room, playerId));
-            return publisher.CaptureGameAction(code, new("UnoCalled", participant.Id, null));
+            GameVariants.Resolve(room.Variant).CallUno(RequireGame(room), GetGamePlayerId(room, participantId));
+            return participantId;
         });
 
-        await publisher.PublishGameActionAsync(code, player);
+        await publisher.PublishUnoCalledAsync(code, playerId);
         await publisher.PublishRoomAsync(code);
         await publisher.PublishGameStateAsync(code);
     }

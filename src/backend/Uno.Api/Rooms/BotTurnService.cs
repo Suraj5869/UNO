@@ -20,8 +20,8 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
                 {
                     var action=rooms.ExecuteLocked(code,room=>Step(room));
                     if(action is null) continue;
-                    await publisher.PublishGameActionAsync(code,action.Value.Action);
-                    if (action.Value.Uno is { } uno) await publisher.PublishGameActionAsync(code,uno);
+                    if (action.Action == "UnoCalled") await publisher.PublishUnoCalledAsync(code, action.PlayerId);
+                    else await publisher.PublishGameActionAsync(code,action);
                     await publisher.PublishRoomAsync(code);
                     await publisher.PublishGameStateAsync(code);
                 }
@@ -31,19 +31,38 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         }
     }
 
-    private (GameActionEvent Action, GameActionEvent? Uno)? Step(UnoGameRoom room)
+    private GameActionEvent? Step(UnoGameRoom room)
     {
         if(room.Game is not { Status:GameStatus.InProgress } game) { _scheduled.Remove(room.Code); return null; }
         var now=DateTimeOffset.UtcNow;
-        if (game.PlayerAwaitingUnoCallId is {} target && game.UnoCallDeadlineUtc is {} deadline && now >= deadline)
+        if (game.PlayerAwaitingUnoCallId is {} targetId && game.UnoCallDeadlineUtc is {} deadline)
         {
-            var catcher = room.Players.FirstOrDefault(p => p.GamePlayerId != target && rooms.GetBot(p.Id) is not null);
-            var targetSeat = room.Players.FirstOrDefault(p => p.GamePlayerId == target);
-            if (catcher?.GamePlayerId is Guid catcherId && targetSeat is not null)
+            var target=room.Players.First(p=>p.GamePlayerId==targetId);
+            var engineForUno=GameVariants.Resolve(game.Variant);
+            if (now < deadline)
             {
-                GameVariants.Resolve(game.Variant).CatchUno(game, catcherId, target);
-                return (publisher.CaptureGameAction(room.Code,new("CardsDrawn",targetSeat.Id,null,2,targetSeat.Id)),null);
+                if (rooms.GetBot(target.Id) is {} botDifficulty &&
+                    BotUnoPolicy.ShouldDeclare(game.MatchId,targetId,deadline,botDifficulty) &&
+                    now >= deadline.AddMilliseconds(-3000 + BotUnoPolicy.DelayMilliseconds(botDifficulty)))
+                {
+                    engineForUno.CallUno(game,targetId);
+                    return publisher.CaptureGameAction(room.Code,new("UnoCalled",target.Id,null));
+                }
+                return null;
             }
+            // Give human opponents a short opportunity to catch a missed call.
+            if (now >= deadline.AddMilliseconds(700) && rooms.GetBot(target.Id) is null)
+            {
+                var catcher=room.Players.FirstOrDefault(p=>p.Id!=target.Id && rooms.GetBot(p.Id) is not null);
+                if (catcher?.GamePlayerId is {} catcherId)
+                {
+                    var targetPlayer=game.Players.First(p=>p.Id==targetId);
+                    var before=targetPlayer.Hand.Count;
+                    engineForUno.CatchUno(game,catcherId,targetId);
+                    return publisher.CaptureGameAction(room.Code,new("CardsDrawn",catcher.Id,null,targetPlayer.Hand.Count-before,target.Id));
+                }
+            }
+            if (now < deadline.AddMilliseconds(1200)) return null;
         }
         var seat=room.Players.FirstOrDefault(p=>p.GamePlayerId==game.CurrentPlayer.Id);
         if(seat is null || rooms.GetBot(seat.Id) is not {} difficulty) { _scheduled.Remove(room.Code); return null; }
@@ -60,12 +79,10 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
         var strategy=BotStrategies.Resolve(game.Variant);
         var legal=strategy.LegalCards(game);
         GameActionPayload payload;
-        bool declaredUno = false;
         if(legal.Length>0)
         {
             var (card,color)=strategy.Choose(game,legal,difficulty);
             engine.PlayCard(game,player.Id,card,color);
-            if(game.Status==GameStatus.InProgress && game.PlayerAwaitingUnoCallId==player.Id) { engine.CallUno(game,player.Id); declaredUno = true; }
             payload=new("CardPlayed",seat.Id,UnoCardResponse.From(card));
         }
         else if(game.PendingDrawAmount>0)
@@ -85,6 +102,17 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
             engine.DrawCard(game,player.Id);
             payload=new("CardDrawn",seat.Id,null,1,seat.Id);
         }
-        return (publisher.CaptureGameAction(room.Code,payload), declaredUno ? publisher.CaptureGameAction(room.Code,new("UnoCalled",seat.Id,null)) : null);
+        return publisher.CaptureGameAction(room.Code,payload);
+    }
+}
+
+public static class BotUnoPolicy
+{
+    public static int DelayMilliseconds(BotDifficulty difficulty) => difficulty switch { BotDifficulty.Hard => 400, BotDifficulty.Medium => 1000, _ => 1800 };
+    public static bool ShouldDeclare(Guid match, Guid player, DateTimeOffset deadline, BotDifficulty difficulty)
+    {
+        var chance = difficulty switch { BotDifficulty.Hard => 5, BotDifficulty.Medium => 15, _ => 30 };
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{match:N}:{player:N}:{deadline.UtcTicks}"));
+        return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(hash) % 100 >= chance;
     }
 }

@@ -49,7 +49,7 @@ test('a player can call UNO within the three-second grace period and all clients
     await actor.page.getByRole('button', { name: 'UNO!' }).click();
     await Promise.all(players.map(async player => {
       const avatar = player === actor ? player.page.locator('.my-seat .turn-avatar-frame') : player.page.locator('.opponent').filter({ has: player.page.getByText(actor.name, { exact: true }) }).locator('.turn-avatar-frame');
-      await expect(avatar.getByRole('status')).toHaveText('UNO!');
+      await expect(avatar.locator('.uno-seat-bubble')).toHaveAttribute('aria-label', actor.name + ' says UNO!');
       await expect(player.page.locator('.uno-banner')).toHaveCount(0);
       await expect(player.page.locator('.uno-celebration-layer')).toHaveCount(0);
     }));

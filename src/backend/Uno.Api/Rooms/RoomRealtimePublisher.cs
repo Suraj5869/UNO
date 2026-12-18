@@ -23,6 +23,9 @@ public sealed class RoomRealtimePublisher(
     public Task PublishGameActionAsync(string code, GameActionEvent action) =>
         hubContext.Clients.Clients(roomStore.AuthorizedConnections(code)).SendAsync("GameAction", action);
 
+    public Task PublishUnoCalledAsync(string code, Guid playerId) =>
+        hubContext.Clients.Clients(roomStore.AuthorizedConnections(code)).SendAsync("UnoCalled", playerId);
+
     public static string RoomGroup(string code) => $"uno-room:{code.Trim().ToUpperInvariant()}";
 
     public static string PlayerGroup(string code, Guid playerId) =>
