@@ -56,10 +56,10 @@ public sealed class BotTurnService(RoomStore rooms, RoomRealtimePublisher publis
                 var catcher=room.Players.FirstOrDefault(p=>p.Id!=target.Id && rooms.GetBot(p.Id) is not null);
                 if (catcher?.GamePlayerId is {} catcherId)
                 {
-                    var player=game.Players.First(p=>p.Id==targetId);
-                    var before=player.Hand.Count;
+                    var targetPlayer=game.Players.First(p=>p.Id==targetId);
+                    var before=targetPlayer.Hand.Count;
                     engineForUno.CatchUno(game,catcherId,targetId);
-                    return publisher.CaptureGameAction(room.Code,new("CardsDrawn",catcher.Id,null,player.Hand.Count-before,target.Id));
+                    return publisher.CaptureGameAction(room.Code,new("CardsDrawn",catcher.Id,null,targetPlayer.Hand.Count-before,target.Id));
                 }
             }
             if (now < deadline.AddMilliseconds(1200)) return null;
