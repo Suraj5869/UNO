@@ -10,6 +10,27 @@ using Uno.Api.Rooms;
 public sealed class CheckpointSecurityTests
 {
     [Fact]
+    public void AnchorReconcilesOnlyAnExactOneGenerationLag()
+    {
+        const string checkpoint = """{"Version":2,"Nonce":"n","Ciphertext":"c","Tag":"t","Generation":8}""";
+        var digest=CheckpointAnchor.Digest(checkpoint);
+
+        Assert.Equal(CheckpointAnchor.RecoveryAction.AlreadyCurrent,
+            CheckpointAnchor.GetRecoveryAction(new CheckpointAnchor.AnchorRow(8,digest),8,checkpoint));
+        Assert.Equal(CheckpointAnchor.RecoveryAction.AdvanceOneGeneration,
+            CheckpointAnchor.GetRecoveryAction(new CheckpointAnchor.AnchorRow(7,"previous-digest"),8,checkpoint));
+
+        Assert.Throws<InvalidOperationException>(() =>
+            CheckpointAnchor.GetRecoveryAction(new CheckpointAnchor.AnchorRow(8,"wrong-digest"),8,checkpoint));
+        Assert.Throws<InvalidOperationException>(() =>
+            CheckpointAnchor.GetRecoveryAction(new CheckpointAnchor.AnchorRow(9,digest),8,checkpoint));
+        Assert.Throws<InvalidOperationException>(() =>
+            CheckpointAnchor.GetRecoveryAction(new CheckpointAnchor.AnchorRow(6,"older-digest"),8,checkpoint));
+        Assert.Throws<InvalidOperationException>(() =>
+            CheckpointAnchor.GetRecoveryAction(null,8,checkpoint));
+    }
+
+    [Fact]
     public void AuthenticatedLegacyUpgradeAndGenerationBinding()
     {
         var key=RandomNumberGenerator.GetBytes(32);

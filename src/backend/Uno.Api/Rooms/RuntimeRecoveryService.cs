@@ -107,7 +107,7 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
                 if (!string.IsNullOrWhiteSpace(anchorConnection))
                 {
                     _anchor=new CheckpointAnchor(anchorConnection);
-                    await _anchor.VerifyAsync(row.Generation,row.Json,ct);
+                    await _anchor.ReconcileAsync(row.Generation,row.Json,ct);
                     _anchorDigest=CheckpointAnchor.Digest(row.Json);
                 }
                 else if (services.GetRequiredService<IHostEnvironment>().IsProduction())
@@ -134,9 +134,11 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
         int affected;
         try
         {
-            // Advance the independent authority first. Any interrupted dual write fails closed.
-            if (_anchor is not null) await _anchor.AdvanceAsync(_generation,_anchorDigest!,generation,json,ct);
+            // Commit the primary checkpoint first. If the process stops before the
+            // anchor update, startup can reconcile exactly one generation of lag.
             affected=await WriteCheckpoint(db,json,generation,_generation,_checkpointEstablished,ct);
+            if (affected==1 && _anchor is not null)
+                await _anchor.AdvanceAsync(_generation,_anchorDigest!,generation,json,ct);
         }
         catch when (_anchor is not null)
         {
