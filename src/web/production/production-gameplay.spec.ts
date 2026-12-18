@@ -11,8 +11,27 @@ async function guest(page: Page, name: string) {
   await page.getByLabel('Your display name').fill(name);
 }
 async function leave(page: Page) {
-  const button = page.getByRole('button', { name: 'Leave room', exact: true });
-  if (await button.isVisible()) {
+  // A guest leaving can end the host's game. In that state the game-over
+  // overlay covers the room controls, so return home through the overlay
+  // instead of repeatedly clicking the obscured Leave room button.
+  const backToHome = page.getByRole('button', {
+    name: 'Back to Home',
+    exact: true
+  });
+
+  if (await backToHome.isVisible().catch(() => false)) {
+    await backToHome.click();
+    await expect(
+      page.getByRole('button', { name: 'Leave room', exact: true })
+    ).toHaveCount(0);
+    return;
+  }
+
+  const button = page.getByRole('button', {
+    name: 'Leave room',
+    exact: true
+  });
+  if (await button.isVisible().catch(() => false)) {
     await button.click();
     await expect(button).toHaveCount(0);
   }
