@@ -134,6 +134,12 @@ public sealed record FlipCard : IVariantCard
                 nameof(darkSide));
         }
 
+        if (IsWildFace(lightSide) && IsWildFace(darkSide))
+        {
+            throw new ArgumentException(
+                "A Wild face must have a non-Wild face on the opposite side.");
+        }
+
         Id = id;
         LightSide = lightSide;
         DarkSide = darkSide;
@@ -147,6 +153,11 @@ public sealed record FlipCard : IVariantCard
     public FlipCardFace LightSide { get; }
 
     public FlipCardFace DarkSide { get; }
+
+    private static bool IsWildFace(FlipCardFace face) =>
+        face.Type is FlipCardType.Wild
+            or FlipCardType.WildDrawTwo
+            or FlipCardType.WildDrawColor;
 
     private static bool IsValidLightFace(FlipCardFace face) =>
         face.Color is (FlipCardColor.None
