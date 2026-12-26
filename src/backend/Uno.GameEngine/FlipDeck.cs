@@ -32,17 +32,40 @@ public static class FlipDeck
         var lightFaces = CreateLightFaces();
         var darkFaces = CreateDarkFaces();
 
-        Shuffle(lightFaces, random);
-        Shuffle(darkFaces, random);
+        var lightWildFaces = lightFaces.Where(IsWild).ToList();
+        var lightColoredFaces = lightFaces.Where(face => !IsWild(face)).ToList();
+        var darkWildFaces = darkFaces.Where(IsWild).ToList();
+        var darkColoredFaces = darkFaces.Where(face => !IsWild(face)).ToList();
 
-        var cards = new List<FlipCard>(CardCount);
-        for (var index = 0; index < CardCount; index++)
+        Shuffle(lightWildFaces, random);
+        Shuffle(lightColoredFaces, random);
+        Shuffle(darkWildFaces, random);
+        Shuffle(darkColoredFaces, random);
+
+        var pairs = new List<(FlipCardFace Light, FlipCardFace Dark)>(CardCount);
+
+        // A Wild face must reveal a colored/action face after a side transition.
+        // Otherwise a previously played discard could become a Wild without a
+        // player action to choose its color.
+        for (var index = 0; index < lightWildFaces.Count; index++)
         {
-            cards.Add(new FlipCard(
-                Guid.NewGuid(),
-                lightFaces[index],
-                darkFaces[index]));
+            pairs.Add((lightWildFaces[index], darkColoredFaces[index]));
+            pairs.Add((lightColoredFaces[index], darkWildFaces[index]));
         }
+
+        for (var index = lightWildFaces.Count; index < lightColoredFaces.Count; index++)
+        {
+            pairs.Add((lightColoredFaces[index], darkColoredFaces[index]));
+        }
+
+        Shuffle(pairs, random);
+
+        var cards = pairs
+            .Select(pair => new FlipCard(
+                Guid.NewGuid(),
+                pair.Light,
+                pair.Dark))
+            .ToList();
 
         return cards.AsReadOnly();
     }
@@ -59,6 +82,11 @@ public static class FlipDeck
         Shuffle(cards, random);
         return cards;
     }
+
+    private static bool IsWild(FlipCardFace face) =>
+        face.Type is FlipCardType.Wild
+            or FlipCardType.WildDrawTwo
+            or FlipCardType.WildDrawColor;
 
     private static List<FlipCardFace> CreateLightFaces()
     {
