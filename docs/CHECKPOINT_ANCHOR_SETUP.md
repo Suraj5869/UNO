@@ -1,14 +1,27 @@
-# Independent checkpoint anchor setup
+# Checkpoint anchor modes
 
-Production now requires `Security:AnchorConnectionString`. It must point to a separately administered PostgreSQL host (ideally a separate Supabase project), not another database/schema on the primary host. Use TLS `VerifyFull` and a dedicated login with only SELECT/UPDATE on `uno_anchor.checkpoint`.
+UNO supports two explicit checkpoint recovery modes.
 
-## 1. Provision the independent database
+## Current low-traffic mode: shared database
 
-Create a separate PostgreSQL project/instance. Do not reuse the primary Supabase host. Connect as its database administrator and run `database/anchor/001_checkpoint_anchor.sql` after supplying the initial generation and digest as described below. Grant the dedicated anchor login only schema USAGE and table SELECT/UPDATE. The application must not own the anchor table or have DDL privileges.
+For the current production stage, use the existing primary Supabase database. No second database, anchor schema, or anchor connection string is required.
 
-## 2. Read the current checkpoint identity from the primary database
+Set this Render environment variable:
 
-Run this read-only query on the primary UNO database. It returns metadata and a digest, not checkpoint plaintext or encryption keys:
+- `Security__CheckpointAnchorMode=SharedDatabase`
+
+Do not set `Security__AnchorConnectionString` in this mode.
+
+The application continues to encrypt checkpoint payloads, authenticate them with the checkpoint key, bind encrypted envelopes to their generation, and use generation-conditional writes. Startup restores the checkpoint from the primary database. This mode does **not** provide independent detection of a privileged rollback or corruption affecting that same database; it is a deliberate infrastructure-cost trade-off for the current low-traffic stage.
+
+Do not remove or weaken checkpoint encryption, generation checks, writer ownership, or readiness checks when using this mode.
+
+## Future scale-up mode: independent database
+
+When production traffic and recovery requirements justify the additional infrastructure, provision a separately administered PostgreSQL host (ideally a separate Supabase project). Do not use another schema or database on the primary host.
+
+1. Run `database/anchor/001_checkpoint_anchor.sql` on the independent database after supplying the initial generation and digest.
+2. Read the current checkpoint identity from the primary database using this read-only query:
 
 ```sql
 select
@@ -25,27 +38,15 @@ from uno.runtime_checkpoint
 where id = 1;
 ```
 
-Use the returned values to initialize the new anchor database exactly once:
+3. Initialize the anchor row exactly once using the returned generation and digest. The setup SQL does not overwrite an existing row. Do not delete/reinitialize an existing anchor to bypass a mismatch.
+4. Create a dedicated anchor login with only schema USAGE and table SELECT/UPDATE. It must not own the table or have DDL, insert, delete, truncate, role-management, or bypass-RLS privileges.
+5. In Render, set:
+   - `Security__CheckpointAnchorMode=IndependentDatabase`
+   - `Security__AnchorConnectionString` to the independent host using TLS `SSL Mode=VerifyFull` and the dedicated least-privilege login.
+6. Keep `Security__CheckpointKey` unchanged. Deploy during a maintenance window, verify `/api/health/ready` returns 200, and inspect logs for anchor mismatch or recovery-fault messages.
 
-```sh
-psql "$ANCHOR_ADMIN_CONNECTION" \
-  -v checkpoint_generation=<returned-generation> \
-  -v checkpoint_digest=<returned-digest> \
-  -f database/anchor/001_checkpoint_anchor.sql
-```
+In independent mode, startup verifies the anchor. The application commits the primary checkpoint first and advances the independent anchor second. If the process stops between those writes, startup reconciles exactly one generation of anchor lag, conditional on the anchor still matching its previous generation and digest. Anchor-ahead states, larger generation gaps, missing rows, and digest mismatches remain fail-closed.
 
-If the anchor row already exists, the script does not overwrite it. Do not delete/reinitialize an existing anchor to bypass a mismatch. If no primary checkpoint row exists, stop and restore a trusted backup first.
+## Moving from shared to independent mode
 
-## 3. Configure Render
-
-Add the Render environment variable `Security__AnchorConnectionString` (ASP.NET Core double-underscore form of `Security:AnchorConnectionString`). Use the independent host, dedicated anchor login, database name, password, and `SSL Mode=VerifyFull`. Do not paste the connection string into chat, logs, source control, or screenshots.
-
-Keep the existing `Security__CheckpointKey` unchanged. Do not alter the primary database connection string.
-
-## 4. Deploy and verify
-
-The API will now refuse production startup if the independent anchor setting is missing, points to the primary host, uses weaker TLS, or uses a privileged built-in login. With the anchor initialized to the exact primary checkpoint generation/digest, startup verifies it. Confirm `/api/health/ready` returns 200 and restart the API once during a maintenance window. Confirm logs contain no anchor mismatch or recovery-fault messages.
-
-The application advances the primary checkpoint first and then advances the anchor. If it stops between those writes, startup reconciles exactly one generation of anchor lag, conditional on the anchor still matching its previous generation and digest. Anchor-ahead state, larger generation gaps, missing rows, and digest mismatches remain fail-closed.
-
-**Do not deploy this production configuration change until the independent database is provisioned, initialized, and its Render environment variable is set.** This is intentionally a startup gate: running without rollback detection is not considered a safe production state.
+Keep the API stopped or in a maintenance window while initializing the independent anchor to the exact current primary checkpoint generation/digest. Then set both Render variables to independent mode and deploy. Do not point the anchor setting at the primary database host, and do not manually reset an existing anchor after a mismatch.
