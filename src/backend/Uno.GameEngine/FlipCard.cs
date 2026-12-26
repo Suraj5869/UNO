@@ -44,6 +44,16 @@ public sealed record FlipCardFace
         FlipCardType type,
         int? number = null)
     {
+        if (!Enum.IsDefined(color))
+        {
+            throw new ArgumentOutOfRangeException(nameof(color));
+        }
+
+        if (!Enum.IsDefined(type))
+        {
+            throw new ArgumentOutOfRangeException(nameof(type));
+        }
+
         var isWild = type is FlipCardType.Wild
             or FlipCardType.WildDrawTwo
             or FlipCardType.WildDrawColor;
@@ -107,9 +117,26 @@ public sealed record FlipCard : IVariantCard
                 nameof(id));
         }
 
+        ArgumentNullException.ThrowIfNull(lightSide);
+        ArgumentNullException.ThrowIfNull(darkSide);
+
+        if (!IsValidLightFace(lightSide))
+        {
+            throw new ArgumentException(
+                "The supplied face is not valid for the Light Side.",
+                nameof(lightSide));
+        }
+
+        if (!IsValidDarkFace(darkSide))
+        {
+            throw new ArgumentException(
+                "The supplied face is not valid for the Dark Side.",
+                nameof(darkSide));
+        }
+
         Id = id;
-        LightSide = lightSide ?? throw new ArgumentNullException(nameof(lightSide));
-        DarkSide = darkSide ?? throw new ArgumentNullException(nameof(darkSide));
+        LightSide = lightSide;
+        DarkSide = darkSide;
     }
 
     [System.Text.Json.Serialization.JsonIgnore]
@@ -120,6 +147,34 @@ public sealed record FlipCard : IVariantCard
     public FlipCardFace LightSide { get; }
 
     public FlipCardFace DarkSide { get; }
+
+    private static bool IsValidLightFace(FlipCardFace face) =>
+        face.Color is FlipCardColor.None
+            or FlipCardColor.Blue
+            or FlipCardColor.Green
+            or FlipCardColor.Red
+            or FlipCardColor.Yellow
+        && face.Type is FlipCardType.Number
+            or FlipCardType.DrawOne
+            or FlipCardType.Reverse
+            or FlipCardType.Skip
+            or FlipCardType.Flip
+            or FlipCardType.Wild
+            or FlipCardType.WildDrawTwo;
+
+    private static bool IsValidDarkFace(FlipCardFace face) =>
+        face.Color is FlipCardColor.None
+            or FlipCardColor.Pink
+            or FlipCardColor.Teal
+            or FlipCardColor.Orange
+            or FlipCardColor.Purple
+        && face.Type is FlipCardType.Number
+            or FlipCardType.DrawFive
+            or FlipCardType.Reverse
+            or FlipCardType.SkipEveryone
+            or FlipCardType.Flip
+            or FlipCardType.Wild
+            or FlipCardType.WildDrawColor;
 
     public FlipCardFace GetFace(FlipSide side) => side switch
     {
