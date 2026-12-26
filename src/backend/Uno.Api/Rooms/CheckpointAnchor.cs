@@ -55,6 +55,28 @@ public sealed class CheckpointAnchor(string connectionString)
         await using (var db=new NpgsqlConnection(connectionString))
         {
             await db.OpenAsync(ct);
+            var safe=await db.ExecuteScalarAsync<bool>(new CommandDefinition("""
+                select
+                    has_schema_privilege(current_user,'uno_anchor','USAGE')
+                    and not has_schema_privilege(current_user,'uno_anchor','CREATE')
+                    and has_table_privilege(current_user,'uno_anchor.checkpoint','SELECT')
+                    and has_table_privilege(current_user,'uno_anchor.checkpoint','UPDATE')
+                    and not has_table_privilege(current_user,'uno_anchor.checkpoint','INSERT,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                    and not exists (
+                        select 1 from pg_roles r
+                        where (r.rolsuper or r.rolbypassrls or r.rolcreaterole or r.rolcreatedb)
+                          and pg_has_role(current_user,r.oid,'MEMBER')
+                    )
+                    and not exists (
+                        select 1 from pg_class c
+                        join pg_namespace n on n.oid=c.relnamespace
+                        where n.nspname='uno_anchor' and c.relname='checkpoint'
+                          and (c.relowner=(select oid from pg_roles where rolname=current_user)
+                               or pg_has_role(current_user,c.relowner,'MEMBER'))
+                    )
+                """,cancellationToken:ct));
+            if(!safe)
+                throw new InvalidOperationException("Unsafe effective database checkpoint anchor privileges.");
             anchor=await db.QuerySingleOrDefaultAsync<AnchorRow>(new CommandDefinition(
                 "select generation,digest from uno_anchor.checkpoint where id=1",cancellationToken:ct));
         }
