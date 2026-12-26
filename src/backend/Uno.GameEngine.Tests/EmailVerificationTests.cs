@@ -119,6 +119,8 @@ public sealed class EmailVerificationTests
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
         values["Security:CheckpointAnchorMode"]="SharedDatabase";
         ProductionConfiguration.Validate(Build());
+        values.Remove("Security:CheckpointAnchorMode");
+        ProductionConfiguration.Validate(Build()); // Existing production deployments default to shared mode.
         values["Security:CheckpointAnchorMode"]="IndependentDatabase";
         values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         values["Security:AnchorConnectionString"]="Host=db.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
