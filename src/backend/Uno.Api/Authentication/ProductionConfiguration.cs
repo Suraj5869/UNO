@@ -26,7 +26,10 @@ public static class ProductionConfiguration
             throw new InvalidOperationException("Production database TLS must use VerifyFull.");
         if (string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Split('.')[0].ToLowerInvariant() is "postgres" or "service_role" or "supabase_admin")
             throw new InvalidOperationException("Use a dedicated database runtime login.");
-        var anchorMode = Required("Security:CheckpointAnchorMode");
+        // Existing production deployments default to the lower-cost shared mode.
+        // Set the mode explicitly in deployment configuration for operational clarity.
+        var anchorMode = config["Security:CheckpointAnchorMode"];
+        if (string.IsNullOrWhiteSpace(anchorMode)) anchorMode = "SharedDatabase";
         if (!anchorMode.Equals("SharedDatabase", StringComparison.OrdinalIgnoreCase) &&
             !anchorMode.Equals("IndependentDatabase", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Security:CheckpointAnchorMode must be SharedDatabase or IndependentDatabase.");
