@@ -131,6 +131,8 @@ public sealed class EmailVerificationTests
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
         values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         values.Remove("Security:AnchorConnectionString");
+        // These are optional in the current shared-database mode.
+        values.Remove("Security:CheckpointAnchorMode");
         foreach(var key in values.Keys.ToArray())
         {
             var original=values[key];
