@@ -149,32 +149,32 @@ public sealed record FlipCard : IVariantCard
     public FlipCardFace DarkSide { get; }
 
     private static bool IsValidLightFace(FlipCardFace face) =>
-        face.Color is FlipCardColor.None
+        face.Color is (FlipCardColor.None
             or FlipCardColor.Blue
             or FlipCardColor.Green
             or FlipCardColor.Red
-            or FlipCardColor.Yellow
-        && face.Type is FlipCardType.Number
+            or FlipCardColor.Yellow)
+        && face.Type is (FlipCardType.Number
             or FlipCardType.DrawOne
             or FlipCardType.Reverse
             or FlipCardType.Skip
             or FlipCardType.Flip
             or FlipCardType.Wild
-            or FlipCardType.WildDrawTwo;
+            or FlipCardType.WildDrawTwo);
 
     private static bool IsValidDarkFace(FlipCardFace face) =>
-        face.Color is FlipCardColor.None
+        face.Color is (FlipCardColor.None
             or FlipCardColor.Pink
             or FlipCardColor.Teal
             or FlipCardColor.Orange
-            or FlipCardColor.Purple
-        && face.Type is FlipCardType.Number
+            or FlipCardColor.Purple)
+        && face.Type is (FlipCardType.Number
             or FlipCardType.DrawFive
             or FlipCardType.Reverse
             or FlipCardType.SkipEveryone
             or FlipCardType.Flip
             or FlipCardType.Wild
-            or FlipCardType.WildDrawColor;
+            or FlipCardType.WildDrawColor);
 
     public FlipCardFace GetFace(FlipSide side) => side switch
     {
