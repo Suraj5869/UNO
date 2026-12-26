@@ -163,3 +163,15 @@ Web Audio synthesizes original effects and optional ambient arpeggios; no extern
 
 ## Batch 12.5 recovery — 2026-11-26
 Added migration 007_recovery.sql, explicit engine and room checkpoints, runtime registry serialization, PostgreSQL periodic recovery service, startup schema probes, and empty room/unused reservation cleanup. Single instance only. Checkpoint interval one second; abrupt failure can lose unsaved actions/results. Checkpoints contain private hands and bearer tokens; restrict database access. Existing ambiguous room history is not automatically relabeled; verified historical cutoff required. Build, migrations and all tests deferred at user request. Before release verify recovery, reward idempotency, reconnect sequence handling, cleanup, and migration compatibility. Do not mark production ready.
+
+
+## UNO Flip implementation handoff — 2026-12-26
+
+Source of truth: `docs/UNO_FLIP_RULES.md`. User decisions: official 500-point cumulative match; challenges disabled; custom top-and-bottom discard preservation during draw-pile recycling, with a small-pile fallback to avoid deadlock; continue using the existing Supabase database.
+
+Batch 1 branch: `feature/uno-flip-batch-1`.
+Added `FlipCard.cs` (immutable double-sided physical card model), `FlipDeck.cs` (112 physical cards with independently shuffled Light/Dark face sets), and `FlipDeckTests.cs` (deck composition, identity, validation and shuffle tests). Classic card models and the live variant registry were not changed. Flip remains unavailable in rooms.
+
+Important rulebook corrections verified against Mattel GDR44: each side has 112 faces; Light Side has eight Flip faces; number cards are 1–9 (no zero); scoring is Draw One 20, Draw Five 20, Reverse 20, Skip 20, Skip Everyone 20, Flip 20, Wild 50, Wild Draw Two 50, Wild Draw Color 60.
+
+Tests have not been run locally in this connector workflow. Next: run CI on the PR, fix any failures, then continue Batch 1 review. Do not start rules-engine or room integration until the card/deck foundation passes.
