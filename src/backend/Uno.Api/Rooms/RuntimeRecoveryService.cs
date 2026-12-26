@@ -103,15 +103,20 @@ public sealed class RuntimeRecoveryService(RoomStore rooms,IServiceProvider serv
             if(row is not null)
             {
                 var plaintext=Decrypt(row.Json,row.Generation);
-                var anchorConnection=services.GetRequiredService<IConfiguration>()["Security:AnchorConnectionString"];
-                if (!string.IsNullOrWhiteSpace(anchorConnection))
+                var configuration=services.GetRequiredService<IConfiguration>();
+                var anchorMode=configuration["Security:CheckpointAnchorMode"];
+                var independentAnchor=string.Equals(anchorMode,"IndependentDatabase",StringComparison.OrdinalIgnoreCase);
+                var anchorConnection=configuration["Security:AnchorConnectionString"];
+                if (independentAnchor && string.IsNullOrWhiteSpace(anchorConnection))
+                    throw new InvalidOperationException("Security:AnchorConnectionString is required for IndependentDatabase checkpoint mode.");
+                if (independentAnchor || (!services.GetRequiredService<IHostEnvironment>().IsProduction() && !string.IsNullOrWhiteSpace(anchorConnection)))
                 {
-                    _anchor=new CheckpointAnchor(anchorConnection);
+                    _anchor=new CheckpointAnchor(anchorConnection!);
                     await _anchor.ReconcileAsync(row.Generation,row.Json,ct);
                     _anchorDigest=CheckpointAnchor.Digest(row.Json);
                 }
                 else if (services.GetRequiredService<IHostEnvironment>().IsProduction())
-                    logger.LogWarning("Independent checkpoint anchor is disabled; privileged database rollback detection is unavailable.");
+                    logger.LogWarning("Checkpoint anchor mode is SharedDatabase; checkpoint encryption and generation guards remain active, but independent database rollback detection is unavailable.");
                 rooms.RestoreRuntime(plaintext, replace: _handedOver); _generation=row.Generation; _checkpointEstablished=true;
             }
             else if (services.GetRequiredService<Microsoft.Extensions.Hosting.IHostEnvironment>().IsProduction())
