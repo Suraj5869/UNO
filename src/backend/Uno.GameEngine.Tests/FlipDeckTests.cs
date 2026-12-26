@@ -205,6 +205,16 @@ public sealed class FlipDeckTests
             or FlipCardType.WildDrawTwo
             or FlipCardType.WildDrawColor;
 
+    [Fact]
+    public void FlipCard_RejectsWildFacesOnBothSides()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new FlipCard(
+                Guid.NewGuid(),
+                new FlipCardFace(FlipCardColor.None, FlipCardType.Wild),
+                new FlipCardFace(FlipCardColor.None, FlipCardType.WildDrawColor)));
+    }
+
     private static string CardKey(FlipCard card) =>
         $"{FaceKey(card.LightSide)}|{FaceKey(card.DarkSide)}";
 
