@@ -86,6 +86,7 @@ public sealed class FlipDeckTests
             Assert.NotNull(card.LightSide);
             Assert.NotNull(card.DarkSide);
             Assert.Equal(GameVariant.Flip, card.Variant);
+            Assert.False(IsWild(card.LightSide) && IsWild(card.DarkSide));
         });
 
         Assert.Equal(
@@ -198,6 +199,11 @@ public sealed class FlipDeckTests
         Assert.Throws<ArgumentException>(() =>
             new FlipCard(Guid.NewGuid(), new FlipCardFace(FlipCardColor.Blue, FlipCardType.Number, 1), dark));
     }
+
+    private static bool IsWild(FlipCardFace face) =>
+        face.Type is FlipCardType.Wild
+            or FlipCardType.WildDrawTwo
+            or FlipCardType.WildDrawColor;
 
     private static string CardKey(FlipCard card) =>
         $"{FaceKey(card.LightSide)}|{FaceKey(card.DarkSide)}";
