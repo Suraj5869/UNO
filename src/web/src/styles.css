@@ -593,3 +593,7 @@ body:has(.game-layout) .batch4-board .top-card[class*="selected-wild-color-"]{ou
 @media(prefers-reduced-motion:reduce){.uno-seat-bubble{animation:none}}
 .feedback-motion-off .uno-seat-bubble{animation:none}
 .turn-ring-progress{transition:stroke-dashoffset .15s linear,stroke .2s ease,opacity .2s ease}
+
+/* Keep in-game toast notifications readable on their dark background. */
+.toast{color:#fff}
+.toast strong,.toast p,.toast>button{color:#fff}
