@@ -210,3 +210,10 @@ Web Audio synthesizes original effects and optional ambient arpeggios; no extern
 
 ## Batch 12.5 recovery — 2026-11-26
 Added migration 007_recovery.sql, explicit engine and room checkpoints, runtime registry serialization, PostgreSQL periodic recovery service, startup schema probes, and empty room/unused reservation cleanup. Single instance only. Checkpoint interval one second; abrupt failure can lose unsaved actions/results. Checkpoints contain private hands and bearer tokens; restrict database access. Existing ambiguous room history is not automatically relabeled; verified historical cutoff required. Build, migrations and all tests deferred at user request. Before release verify recovery, reward idempotency, reconnect sequence handling, cleanup, and migration compatibility. Do not mark production ready.
+
+
+## UNO Flip — Batch 1 foundation (2026-12-26)
+
+Created `docs/UNO_FLIP_RULES.md` as the source of truth for the selected UNO Flip rules and product variations. Added the separate immutable `FlipCardFace` / `FlipCard` model, Light/Dark side and color/type enums, and a 112-card double-sided deck generator. Added xUnit coverage for both face distributions, physical card identity, face validation, side-specific card validity, and shuffle conservation. Classic card models and the live variant registry remain unchanged; Flip is not enabled for rooms yet.
+
+The two face sets are independently shuffled and paired into physical cards. Seeded random sources make face pairing and deck order reproducible; card IDs remain newly generated. The test suite has not yet been executed in this environment. CI verification is pending after PR creation.
