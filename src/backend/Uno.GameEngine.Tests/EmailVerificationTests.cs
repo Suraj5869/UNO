@@ -103,6 +103,7 @@ public sealed class EmailVerificationTests
         var values = new Dictionary<string,string?>
         {
             ["ConnectionStrings:DefaultConnection"]="Host=db.example.test;Username=uno_api;SSL Mode=VerifyFull",
+            ["Security:CheckpointAnchorMode"]="IndependentDatabase",
             ["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull",
             ["AllowedHosts"]="api.example.test",
             ["Jwt:SigningKey"]=new string('x',32),
@@ -116,6 +117,9 @@ public sealed class EmailVerificationTests
         ProductionConfiguration.Validate(Build());
         values.Remove("Security:AnchorConnectionString");
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["Security:CheckpointAnchorMode"]="SharedDatabase";
+        ProductionConfiguration.Validate(Build());
+        values["Security:CheckpointAnchorMode"]="IndependentDatabase";
         values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         values["Security:AnchorConnectionString"]="Host=db.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
