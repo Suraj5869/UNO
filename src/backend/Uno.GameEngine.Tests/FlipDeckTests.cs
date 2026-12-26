@@ -163,16 +163,12 @@ public sealed class FlipDeckTests
 
         Assert.Equal(FlipDeck.CardCount, shuffled.Count);
         Assert.Equal(
-            standard.Select(card => card.Id).Order().ToArray(),
-            shuffled.Select(card => card.Id).Order().ToArray());
+            standard.Select(CardKey).OrderBy(key => key).ToArray(),
+            shuffled.Select(CardKey).OrderBy(key => key).ToArray());
 
         Assert.Equal(
-            standard.Select(card => card.LightSide).OrderBy(FaceKey).ToArray(),
-            shuffled.Select(card => card.LightSide).OrderBy(FaceKey).ToArray());
-
-        Assert.Equal(
-            standard.Select(card => card.DarkSide).OrderBy(FaceKey).ToArray(),
-            shuffled.Select(card => card.DarkSide).OrderBy(FaceKey).ToArray());
+            FlipDeck.CardCount,
+            shuffled.Select(card => card.Id).Distinct().Count());
     }
 
     private static FlipCardColor[] GetLightColors() =>
@@ -191,6 +187,21 @@ public sealed class FlipDeckTests
         FlipCardColor.Purple
     ];
 
+    [Fact]
+    public void FlipCard_RejectsFacesAssignedToTheWrongSide()
+    {
+        var light = new FlipCardFace(FlipCardColor.Blue, FlipCardType.DrawFive);
+        var dark = new FlipCardFace(FlipCardColor.Pink, FlipCardType.DrawOne);
+
+        Assert.Throws<ArgumentException>(() =>
+            new FlipCard(Guid.NewGuid(), light, new FlipCardFace(FlipCardColor.Pink, FlipCardType.Number, 1)));
+        Assert.Throws<ArgumentException>(() =>
+            new FlipCard(Guid.NewGuid(), new FlipCardFace(FlipCardColor.Blue, FlipCardType.Number, 1), dark));
+    }
+
+    private static string CardKey(FlipCard card) =>
+        $"{FaceKey(card.LightSide)}|{FaceKey(card.DarkSide)}";
+
     private static string FaceKey(FlipCardFace face) =>
-        $"{face.Color:D2}-{face.Type:D2}-{face.Number:D2}";
+        $"{(int)face.Color:D2}-{(int)face.Type:D2}-{face.Number?.ToString("D2") ?? "-"}";
 }
