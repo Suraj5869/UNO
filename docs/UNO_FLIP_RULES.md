@@ -51,7 +51,7 @@ Colors: Pink, Teal, Orange, Purple.
 | Wild Draw Color | 4 |
 | **Total** | **112** |
 
-There are no zero cards in this UNO Flip deck. The Light and Dark face sets are paired into 112 physical cards. A physical card keeps the same identity when its active face changes.
+There are no zero cards in this UNO Flip deck. The Light and Dark face sets are paired into 112 physical cards. Wild faces are paired with non-Wild opposite faces so a discard pile flip cannot expose a Wild that would require a new color choice without a player action. A physical card keeps the same identity when its active face changes.
 
 ## 3. Setup
 
@@ -109,11 +109,11 @@ A chosen Wild color becomes the active color for matching until another card cha
 
 When a player legally plays a Flip card:
 
-1. The played physical card is placed at the bottom of the discard pile as the discard pile is turned over.
-2. The active side changes from Light to Dark or Dark to Light.
-3. Every physical card in every player's hand is viewed using its opposite face.
-4. The draw pile is turned over.
-5. The discard pile is turned over; the just-played Flip card is now at its bottom.
+1. Put the played Flip card on top of the discard pile.
+2. Turn over the entire discard pile. The played Flip card consequently moves to the bottom, and the previous top discard becomes the newly visible top card on its opposite face.
+3. Turn over the draw pile.
+4. Turn over every player's hand.
+5. Change the active side from Light to Dark or Dark to Light.
 6. Matching, colors, symbols and action effects use the newly active faces.
 7. The active color is derived from the newly visible top discard face. A Flip card itself does not select a color.
 
@@ -185,7 +185,7 @@ The round winner receives the total points from opponents' remaining cards. If n
 - Number faces are 1–9; there are no zero faces.
 - Every Flip transition changes only the active face/side, not card identity or ownership.
 - Classic UNO card models and behavior remain unchanged.
-- Tests cover deck counts, face validation, physical identity, deterministic seeded creation and shuffle card conservation.
+- Tests cover deck counts, face validation, physical identity, seeded face pairing and shuffle card conservation.
 - Any future rule change must update this document and its tests in the same change.
 
 ## Reference
