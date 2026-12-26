@@ -100,3 +100,16 @@ Web Audio synthesizes original effects and optional ambient arpeggios; no extern
 
 ## Batch 12.5 recovery — 2026-11-26
 Added migration 007_recovery.sql, explicit engine and room checkpoints, runtime registry serialization, PostgreSQL periodic recovery service, startup schema probes, and empty room/unused reservation cleanup. Single instance only. Checkpoint interval one second; abrupt failure can lose unsaved actions/results. Checkpoints contain private hands and bearer tokens; restrict database access. Existing ambiguous room history is not automatically relabeled; verified historical cutoff required. Build, migrations and all tests deferred at user request. Before release verify recovery, reward idempotency, reconnect sequence handling, cleanup, and migration compatibility. Do not mark production ready.
+
+
+## D-008: UNO Flip rules and implementation boundary
+
+Status: Accepted (2026-12-26).
+
+- `docs/UNO_FLIP_RULES.md` is the source of truth for UNO Flip behavior.
+- Use the Mattel GDR44 112-card double-sided composition and 500-point scoring.
+- Disable challenges as a deliberate platform variation; Wild Draw Two and Wild Draw Color legal-play restrictions still apply.
+- Use the user's custom draw-pile recycling safeguard: preserve the top and bottom discard cards when at least three are available; use a top-only fallback for smaller piles to prevent deadlock.
+- Model each physical card once, with stable identity and separate immutable Light/Dark faces. Generate and shuffle a 112-card deck without changing Classic UNO types.
+- Keep the current Supabase database and checkpoint infrastructure; no new database is introduced for UNO Flip.
+- Do not expose Flip in room creation or matchmaking until the rules engine, API/SignalR snapshots, recovery, UI, bots and regression tests are complete.
