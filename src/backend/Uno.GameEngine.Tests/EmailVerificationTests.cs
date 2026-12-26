@@ -115,11 +115,15 @@ public sealed class EmailVerificationTests
         IConfiguration Build() => new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         ProductionConfiguration.Validate(Build());
         values.Remove("Security:AnchorConnectionString");
-        ProductionConfiguration.Validate(Build());
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         values["Security:AnchorConnectionString"]="Host=db.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
         values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=Require";
         Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=postgres.anchor;SSL Mode=VerifyFull";
+        Assert.Throws<InvalidOperationException>(()=>ProductionConfiguration.Validate(Build()));
+        values["Security:AnchorConnectionString"]="Host=anchor.example.test;Username=uno_anchor_api;SSL Mode=VerifyFull";
         values.Remove("Security:AnchorConnectionString");
         foreach(var key in values.Keys.ToArray())
         {
